@@ -159,6 +159,35 @@ describe("downloads that finish while you are on another tab", () => {
     expect(screen.queryByText(/driver found/)).not.toBeInTheDocument();
   });
 
+  it("with nothing to download, it says how to install whisper.cpp", async () => {
+    defaultBackend({
+      engine: { systemSupported: true, cpu: false, active: null, available: [] },
+    });
+    const user = await renderApp();
+
+    await goToTab(user, "Settings");
+    await openManageModels(user);
+
+    expect(await screen.findByText(/No whisper.cpp found\./)).toBeInTheDocument();
+    expect(screen.getByText("sudo pacman -S whisper-cpp")).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Installed whisper.cpp (not found)" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: /Download .* engine/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/CPU engine downloads by itself/)).not.toBeInTheDocument();
+  });
+
+  it("an installed whisper.cpp is shown as the engine in use", async () => {
+    defaultBackend({
+      engine: { systemSupported: true, system: true, systemDir: "/usr/bin", cpu: false, active: "system", available: [] },
+    });
+    const user = await renderApp();
+
+    await goToTab(user, "Settings");
+    await openManageModels(user);
+
+    expect(await screen.findByText(/In use: whisper.cpp installed in \/usr\/bin\./)).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Installed whisper.cpp" })).toBeEnabled();
+  });
+
   it("a missing driver is named for the engines that are offered", async () => {
     defaultBackend({ engine: { nvidia: false, vulkanDriver: true } });
     const user = await renderApp();

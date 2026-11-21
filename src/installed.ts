@@ -8,9 +8,15 @@ import { runTask, bytesProgress } from "./tasks";
  * here when it ends, and its error is kept until the next try.
  */
 
-export type EngineKind = "cuda" | "vulkan" | "cpu";
+export type EngineKind = "system" | "cuda" | "vulkan" | "cpu";
 
 export interface EngineStatus {
+  /** A whisper-server installed on the system (on PATH), used before the downloaded ones. */
+  system: boolean;
+  /** Whether an installed whisper-server is looked for at all (not on Windows). */
+  systemSupported: boolean;
+  /** Where the installed whisper-server is. */
+  systemDir: string | null;
   cpu: boolean;
   cuda: boolean;
   vulkan: boolean;

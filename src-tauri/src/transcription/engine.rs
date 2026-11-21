@@ -1,5 +1,6 @@
-//! whisper.cpp engine: downloaded on demand into app data, run as a local server so the model
-//! is loaded once per transcription instead of once per segment.
+//! whisper.cpp engine: downloaded on demand into app data, or the system's own whisper-server
+//! (e.g. Arch's `whisper-cpp`, with GPU support from `ggml-vulkan` / `ggml-cuda`). Run as a local
+//! server so the model is loaded once per transcription instead of once per segment.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -21,6 +22,7 @@ struct Asset {
 #[cfg(windows)]
 fn asset(kind: EngineKind) -> Option<Asset> {
     let (url, sha256) = match kind {
+        EngineKind::System => return None,
         EngineKind::Cpu => (
             format!("https://github.com/ggml-org/whisper.cpp/releases/download/{RELEASE}/whisper-bin-x64.zip"),
             "6ba69e3482d7826214f90a6a9c84ca07782aec1e1d0c6a7c30c994fd5d816ccb",
@@ -70,8 +72,29 @@ fn is_engine_file(name: &str) -> bool {
         || (lib == ".so" && name.contains(".so."))
 }
 
+/// What to tell people on a system with nothing to download.
+pub const INSTALL_HINT: &str =
+    "No transcription engine found. Install whisper.cpp (on Arch: sudo pacman -S whisper-cpp, plus ggml-vulkan for a graphics card), or use a remote model.";
+
+/// The folder of the `whisper-server` on PATH. Not used on Windows, where the engines are
+/// downloaded.
+fn system_dir() -> Option<PathBuf> {
+    if cfg!(windows) {
+        return None;
+    }
+    #[cfg(not(test))]
+    let path = std::env::var_os("PATH")?;
+    // Tests see only the PATH they set, not whatever is installed on the machine.
+    #[cfg(test)]
+    let path = tests::PATH.with(|p| p.borrow().clone())?;
+    std::env::split_paths(&path).find(|dir| dir.join(server_exe()).is_file())
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum EngineKind {
+    /// The whisper-server installed on the system (not on Windows). Its version isn't pinned, so
+    /// the fields we read are checked when it answers.
+    System,
     Cpu,
     /// NVIDIA GPU (CUDA 12.4 runtime included in the zip).
     Cuda,
@@ -81,11 +104,13 @@ pub enum EngineKind {
 }
 
 impl EngineKind {
-    /// Order used when the engine setting is "auto": fastest first.
-    pub const ALL: [EngineKind; 3] = [EngineKind::Cuda, EngineKind::Vulkan, EngineKind::Cpu];
+    /// Order used when the engine setting is "auto": the system's own first (installing it was
+    /// a choice), then the downloads, fastest first.
+    pub const ALL: [EngineKind; 4] = [EngineKind::System, EngineKind::Cuda, EngineKind::Vulkan, EngineKind::Cpu];
 
     pub fn parse(s: &str) -> Result<Self, String> {
         match s {
+            "system" => Ok(Self::System),
             "cpu" => Ok(Self::Cpu),
             "cuda" => Ok(Self::Cuda),
             "vulkan" => Ok(Self::Vulkan),
@@ -95,6 +120,7 @@ impl EngineKind {
 
     pub fn name(self) -> &'static str {
         match self {
+            Self::System => "system",
             Self::Cpu => "cpu",
             Self::Cuda => "cuda",
             Self::Vulkan => "vulkan",
@@ -103,6 +129,7 @@ impl EngineKind {
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::System => "installed whisper.cpp",
             Self::Cpu => "CPU",
             Self::Cuda => "NVIDIA GPU",
             Self::Vulkan => "GPU (Vulkan)",
@@ -115,8 +142,13 @@ impl EngineKind {
     }
 }
 
+/// The folder with the engine's whisper-server. For the system engine that's where it is on
+/// PATH (a folder that doesn't exist when there is none).
 pub fn engine_dir(engines_root: &Path, kind: EngineKind) -> PathBuf {
-    engines_root.join(format!("{}-{}", kind.name(), RELEASE))
+    match kind {
+        EngineKind::System => system_dir().unwrap_or_else(|| engines_root.join("system-not-installed")),
+        _ => engines_root.join(format!("{}-{}", kind.name(), RELEASE)),
+    }
 }
 
 pub fn is_installed(engines_root: &Path, kind: EngineKind) -> bool {
@@ -134,6 +166,9 @@ pub fn chosen_engine(engines_root: &Path, choice: &str) -> Result<Option<(Engine
             .map(|k| (k, engine_dir(engines_root, k))));
     }
     let kind = EngineKind::parse(choice)?;
+    if kind == EngineKind::System && !is_installed(engines_root, kind) {
+        return Err(format!("whisper-server was not found. {INSTALL_HINT}"));
+    }
     if !is_installed(engines_root, kind) {
         return Err(format!(
             "The {} engine is not installed. Download it in Settings > Manage models, or set the engine to Automatic.",
@@ -233,6 +268,11 @@ pub fn device_index(kind: EngineKind, engine_dir: &Path, wanted: &str) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// The PATH `system_dir` searches in this test (each test runs on its own thread).
+        pub static PATH: std::cell::RefCell<Option<std::ffi::OsString>> = const { std::cell::RefCell::new(None) };
+    }
 
     fn ids(text: &str) -> Vec<(String, bool)> {
         parse_gpu_devices(text).into_iter().map(|d| (d.id, d.integrated)).collect()
@@ -365,6 +405,43 @@ mod tests {
         assert_eq!(chosen_engine(&root, "cpu").unwrap().unwrap().0, EngineKind::Cpu);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn the_installed_whisper_server_comes_first() {
+        let root = temp_dir();
+        let bin = temp_dir();
+        install(&root, EngineKind::Cuda);
+        PATH.with(|p| *p.borrow_mut() = Some(bin.as_os_str().to_owned()));
+        assert!(!is_installed(&root, EngineKind::System));
+        let err = chosen_engine(&root, "system").unwrap_err();
+        assert!(err.starts_with("whisper-server was not found."), "{}", err);
+
+        std::fs::write(bin.join("whisper-server"), "").unwrap();
+        assert_eq!(chosen_engine(&root, "auto").unwrap().unwrap(), (EngineKind::System, bin.clone()));
+        assert_eq!(chosen_engine(&root, "cuda").unwrap().unwrap().0, EngineKind::Cuda);
+        // It's not ours to delete.
+        remove_old_engines(&root);
+        assert!(bin.join("whisper-server").exists());
+    }
+
+    #[test]
+    fn inference_fields_are_checked() {
+        use serde_json::json;
+        let seg = json!({ "text": " Hello.", "no_speech_prob": 0.01, "avg_logprob": -0.2 });
+        let ok = json!({ "segments": [seg], "language_probabilities": { "en": 0.9 } });
+        let got = inference(&ok, "auto").unwrap();
+        assert_eq!((got.text.as_str(), got.english_prob), ("Hello.", 0.9));
+
+        let no_probs = json!({ "segments": [seg] });
+        assert!(inference(&no_probs, "no").is_ok(), "only needed for English turns");
+        assert!(inference(&no_probs, "auto").unwrap_err().contains("language probabilities"));
+        let old = json!({ "segments": [{ "text": "Hi" }], "language_probabilities": { "en": 0.9 } });
+        assert!(inference(&old, "en").unwrap_err().contains("speech probabilities"));
+        assert!(inference(&json!({ "text": "Hi" }), "en").unwrap_err().contains("no segments"));
+        // Silence: no segments at all is fine.
+        assert_eq!(inference(&json!({ "segments": [] }), "en").unwrap().text, "");
+    }
+
     #[test]
     fn a_chosen_engine_that_is_missing_is_an_error() {
         let root = temp_dir();
@@ -398,6 +475,7 @@ mod tests {
 pub fn remove_old_engines(engines_root: &Path) {
     let Ok(entries) = std::fs::read_dir(engines_root) else { return };
     let current: Vec<PathBuf> = EngineKind::ALL.iter().map(|k| engine_dir(engines_root, *k)).collect();
+    // The system engine lives outside this folder.
     for entry in entries.flatten() {
         let path = entry.path();
         if current.contains(&path) {
@@ -489,6 +567,7 @@ fn unpack_engine(zip_path: &Path, dir: &Path) -> Result<(), String> {
     result
 }
 
+#[derive(Debug)]
 pub struct Inference {
     pub text: String,
     /// Probability that the audio is English, from whisper's language detection.
@@ -575,10 +654,28 @@ impl WhisperServer {
         if !status.is_success() || body.get("error").is_some() {
             return Err(format!("whisper-server: {}", body));
         }
-        let text = speech_text(&body);
-        let english_prob = body["language_probabilities"]["en"].as_f64().unwrap_or(0.0) as f32;
-        Ok(Inference { text, english_prob })
+        inference(&body, language)
     }
+}
+
+/// The text and English probability of a `/inference` answer. The fields we read are checked,
+/// since an installed whisper.cpp can be a version that names them differently; reading them
+/// as zero would quietly keep junk segments or stop English turns from being found.
+fn inference(body: &serde_json::Value, language: &str) -> Result<Inference, String> {
+    const UPDATE: &str = "Update whisper.cpp, or pick another engine in Settings > Manage models.";
+    let segments = body["segments"].as_array().ok_or_else(|| format!("whisper-server sent no segments. {UPDATE}"))?;
+    if segments.iter().any(|s| !s["no_speech_prob"].is_number() || !s["avg_logprob"].is_number()) {
+        return Err(format!("whisper-server sent segments without speech probabilities. {UPDATE}"));
+    }
+    let english_prob = if language == "auto" {
+        body["language_probabilities"]["en"]
+            .as_f64()
+            .ok_or_else(|| format!("whisper-server sent no language probabilities, needed to find English turns. {UPDATE}"))?
+            as f32
+    } else {
+        0.0
+    };
+    Ok(Inference { text: speech_text(body), english_prob })
 }
 
 /// Text of the parts whisper thinks are speech. Uses whisper's own rule for dropping a

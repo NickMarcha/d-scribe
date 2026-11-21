@@ -12,13 +12,17 @@ import {
   type EngineKind as Kind,
 } from "../installed";
 
-const ENGINES: { kind: Kind; label: string; size: string }[] = [
+type Download = Exclude<Kind, "system">;
+
+const ENGINES: { kind: Download; label: string; size: string }[] = [
   { kind: "cuda", label: "NVIDIA GPU", size: "650 MB" },
   { kind: "vulkan", label: "GPU (Vulkan)", size: "19 MB" },
   { kind: "cpu", label: "CPU", size: "8 MB" },
 ];
 
-const labelOf = (kind: Kind) => ENGINES.find((e) => e.kind === kind)!.label;
+const SYSTEM_LABEL = "Installed whisper.cpp";
+
+const labelOf = (kind: Kind) => (kind === "system" ? SYSTEM_LABEL : ENGINES.find((e) => e.kind === kind)!.label);
 
 interface GpuDevice {
   /** The name, plus " #2" etc. when several cards share it. This is what gets saved. */
@@ -28,7 +32,7 @@ interface GpuDevice {
 }
 
 /** Which graphics card a GPU engine runs on. Saved by id as "gpu_device_<kind>"; empty means the engine's default (the first one). */
-function GpuChoice({ kind }: { kind: "cuda" | "vulkan" }) {
+function GpuChoice({ kind }: { kind: "system" | "cuda" | "vulkan" }) {
   const [devices, setDevices] = useState<GpuDevice[] | null>(null);
   const [choice, setChoice] = useState("");
   const [error, setError] = useState("");
@@ -102,13 +106,13 @@ export function EngineSettings() {
     refresh();
   }
 
-  async function download(kind: Kind) {
+  async function download(kind: Download) {
     setError("");
     // A failure is kept in useDownloadErrors and shown below, even if you left meanwhile.
     await downloadEngine(kind, labelOf(kind)).catch(() => {});
   }
 
-  async function remove(kind: Kind) {
+  async function remove(kind: Download) {
     try {
       await invoke("remove_engine_command", { kind });
       if (choice === kind) await choose("auto");
@@ -119,16 +123,24 @@ export function EngineSettings() {
   }
 
   if (!engine) return null;
-  const hasDriver = (kind: Kind) => (kind === "cuda" ? engine.nvidia : kind === "vulkan" ? engine.vulkanDriver : true);
+  const hasDriver = (kind: Download) => (kind === "cuda" ? engine.nvidia : kind === "vulkan" ? engine.vulkanDriver : true);
   const offered = ENGINES.filter((e) => engine.available.includes(e.kind));
   const gpuEngines = offered.filter((e) => e.kind !== "cpu");
   const noDriver = gpuEngines.filter((e) => !hasDriver(e.kind));
+  // Nothing to download here (Linux for now): the only engine is an installed whisper.cpp.
+  const systemOnly = engine.systemSupported && offered.length === 0;
 
   return (
     <div className="form-group">
       <label htmlFor="engine-choice">Transcription engine</label>
       <select id="engine-choice" value={choice} onChange={(e) => choose(e.target.value)}>
         <option value="auto">Automatic (fastest installed)</option>
+        {engine.systemSupported && (
+          <option value="system" disabled={!engine.system && choice !== "system"}>
+            {SYSTEM_LABEL}
+            {engine.system ? "" : " (not found)"}
+          </option>
+        )}
         {offered.map((e) => (
           <option key={e.kind} value={e.kind} disabled={!engine[e.kind] && choice !== e.kind}>
             {e.label}
@@ -137,17 +149,33 @@ export function EngineSettings() {
         ))}
       </select>
       <span className="field-hint">
-        {engine.active
-          ? `In use: ${labelOf(engine.active)}.`
-          : choice === "auto"
-            ? "In use: none yet. The CPU engine downloads by itself the first time you transcribe."
-            : `The ${labelOf(choice as Kind)} engine is not installed. Download it below or pick another engine.`}{" "}
-        On a graphics card, transcribing is about 10 times faster with large models. Use the NVIDIA engine on an
-        NVIDIA card and the Vulkan engine on AMD or Intel graphics. If an engine gives errors or wrong text, pick
-        CPU here.
+        {engine.active === "system"
+          ? `In use: whisper.cpp installed in ${engine.systemDir}.`
+          : engine.active
+            ? `In use: ${labelOf(engine.active)}.`
+            : choice === "system" || systemOnly
+              ? "No whisper.cpp found."
+              : choice === "auto"
+                ? "In use: none yet. The CPU engine downloads by itself the first time you transcribe."
+                : `The ${labelOf(choice as Kind)} engine is not installed. Download it below or pick another engine.`}{" "}
+        {engine.systemSupported ? (
+          <>
+            To transcribe on this computer, install whisper.cpp with your package manager. On Arch:{" "}
+            <code>sudo pacman -S whisper-cpp</code>, plus <code>ggml-vulkan</code> to use a graphics card (or{" "}
+            <code>ggml-cuda</code> on a recent NVIDIA card). d-scribe finds it without a restart.
+          </>
+        ) : (
+          <>
+            On a graphics card, transcribing is about 10 times faster with large models. Use the NVIDIA engine on an
+            NVIDIA card and the Vulkan engine on AMD or Intel graphics. If an engine gives errors or wrong text, pick
+            CPU here.
+          </>
+        )}
       </span>
-      {(engine.active === "cuda" || engine.active === "vulkan") && <GpuChoice key={engine.active} kind={engine.active} />}
-      <div className="button-row" style={{ marginTop: "0.5rem" }}>
+      {(engine.active === "system" || engine.active === "cuda" || engine.active === "vulkan") && (
+        <GpuChoice key={engine.active} kind={engine.active} />
+      )}
+      {!systemOnly && <div className="button-row" style={{ marginTop: "0.5rem" }}>
         {offered.map((e) =>
           engine[e.kind] ? (
             <button key={e.kind} type="button" onClick={() => remove(e.kind)} disabled={downloading != null}>
@@ -174,7 +202,7 @@ export function EngineSettings() {
         >
           Open engines folder
         </button>
-      </div>
+      </div>}
       {noDriver.length > 0 && (
         <span className="field-hint">
           {noDriver.length === gpuEngines.length && gpuEngines.length > 1

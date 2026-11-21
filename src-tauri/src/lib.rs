@@ -610,7 +610,7 @@ fn setting_str(app: &tauri::AppHandle, key: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The engine from the "engine" setting ("auto", "cpu", "cuda" or "vulkan") with the GPU from
+/// The engine from the "engine" setting ("auto", "system", "cpu", "cuda" or "vulkan") with the GPU from
 /// "gpu_device_<engine>" (a device name; empty = the engine's default GPU).
 /// Ok(None) on Automatic with nothing installed.
 fn configured_engine(app: &tauri::AppHandle) -> Result<Option<Engine>, String> {
@@ -622,10 +622,14 @@ fn configured_engine(app: &tauri::AppHandle) -> Result<Option<Engine>, String> {
     Ok(Some(Engine { kind, dir, device }))
 }
 
-/// The configured engine. On Automatic with nothing installed, downloads the small CPU engine.
+/// The configured engine. On Automatic with nothing installed, downloads the small CPU engine
+/// (where there is one to download).
 async fn ensure_engine(app: &tauri::AppHandle) -> Result<Engine, String> {
     if let Some(engine) = configured_engine(app)? {
         return Ok(engine);
+    }
+    if !EngineKind::available().contains(&EngineKind::Cpu) {
+        return Err(transcription::INSTALL_HINT.into());
     }
     let app_emit = app.clone();
     let dir = download_engine(&paths::engines_dir(app)?, EngineKind::Cpu, move |done, total| {
@@ -652,6 +656,10 @@ fn engine_status_command(app: tauri::AppHandle) -> Result<serde_json::Value, Str
     let (nvidia, vulkan_driver) = transcription::gpu_drivers();
     let active = chosen_engine(&root, &setting_str(&app, "engine")).ok().flatten().map(|(k, _)| k.name());
     Ok(serde_json::json!({
+        "system": is_installed(&root, EngineKind::System),
+        // Whether an installed whisper.cpp is looked for (not on Windows).
+        "systemSupported": cfg!(not(windows)),
+        "systemDir": is_installed(&root, EngineKind::System).then(|| engine_dir(&root, EngineKind::System)),
         "cpu": is_installed(&root, EngineKind::Cpu),
         "cuda": is_installed(&root, EngineKind::Cuda),
         "vulkan": is_installed(&root, EngineKind::Vulkan),
@@ -681,6 +689,9 @@ async fn download_engine_command(app: tauri::AppHandle, kind: String) -> Result<
 #[tauri::command]
 fn remove_engine_command(app: tauri::AppHandle, kind: String) -> Result<(), String> {
     let kind = EngineKind::parse(&kind)?;
+    if kind == EngineKind::System {
+        return Err("whisper.cpp is installed on the system; remove it with your package manager.".into());
+    }
     let dir = engine_dir(&paths::engines_dir(&app)?, kind);
     std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())
 }

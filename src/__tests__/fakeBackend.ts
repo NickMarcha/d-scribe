@@ -36,12 +36,15 @@ export interface SessionState {
 }
 
 export interface EngineStatus {
+  system: boolean;
+  systemSupported: boolean;
+  systemDir: string | null;
   cpu: boolean;
   cuda: boolean;
   vulkan: boolean;
   nvidia: boolean;
   vulkanDriver: boolean;
-  active: "cuda" | "vulkan" | "cpu" | null;
+  active: "system" | "cuda" | "vulkan" | "cpu" | null;
   available: ("cuda" | "vulkan" | "cpu")[];
 }
 
@@ -118,7 +121,7 @@ export class FakeBackend {
       this.saved.set(path, opts.saved?.[path] ?? false);
     }
     this.installedModels = [...(opts.installedModels ?? [])];
-    this.engine = { cpu: true, cuda: false, vulkan: false, nvidia: false, vulkanDriver: true, active: "cpu", available: ["cuda", "vulkan", "cpu"], ...opts.engine };
+    this.engine = { system: false, systemSupported: false, systemDir: null, cpu: true, cuda: false, vulkan: false, nvidia: false, vulkanDriver: true, active: "cpu", available: ["cuda", "vulkan", "cpu"], ...opts.engine };
     this.controlled = new Set([...DEFAULT_CONTROLLED, ...(opts.control ?? [])]);
   }
 
