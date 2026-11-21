@@ -12,7 +12,11 @@
 #[path = "windows.rs"]
 mod backend;
 
-#[cfg(not(windows))]
+#[cfg(unix)]
+#[path = "unix.rs"]
+mod backend;
+
+#[cfg(not(any(windows, unix)))]
 #[path = "unsupported.rs"]
 mod backend;
 
@@ -178,6 +182,30 @@ mod tests {
         assert_eq!(opcode, OPCODE_FRAME);
         assert!(ready.contains("\"READY\""), "{}", ready);
         std::env::remove_var("DSCRIBE_DISCORD_IPC");
+    }
+
+    /// The same on a real Unix socket.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn connects_to_the_fake_on_a_unix_socket() {
+        let path = std::env::temp_dir().join(format!("d-scribe-test-{}", uuid::Uuid::new_v4()));
+        std::env::set_var("DSCRIBE_DISCORD_IPC", &path);
+        assert!(!discord_running(), "no socket yet");
+
+        let fake = fake_discord::FakeDiscord::new(Default::default());
+        let listener = tokio::net::UnixListener::bind(&path).unwrap();
+        assert!(discord_running(), "the socket exists");
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            fake.serve(stream).await;
+        });
+
+        let (mut reader, _writer) = connect_ipc("42").await.unwrap();
+        let (opcode, ready) = reader.recv_frame().await.unwrap().unwrap();
+        assert_eq!(opcode, OPCODE_FRAME);
+        assert!(ready.contains("\"READY\""), "{}", ready);
+        std::env::remove_var("DSCRIBE_DISCORD_IPC");
+        let _ = std::fs::remove_file(path);
     }
 
     #[tokio::test]
