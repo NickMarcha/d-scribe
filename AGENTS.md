@@ -44,12 +44,11 @@ Hardware isn't covered (WASAPI, real Discord, GPUs). Before merging a change to 
 
 ## Platforms
 
-Windows is the only system with working backends. Everything tied to a system sits behind a small seam, so another system only adds its own file:
-- **Audio** (`audio/`): shared code in `mod.rs` (two recording threads, start handshake, WAV writing in `wav.rs`, the level test); each system's backend has `list_devices` and `capture(source, stop, track)`, selected with `#[path]` in `mod.rs`. `windows.rs` is WASAPI; `unsupported.rs` returns errors. A backend calls `Track::opened` once its source is open (an error before that fails the start), then `audio(Some(samples) | None)`, and `discord_missing` while Discord isn't running.
-- **Discord IPC** (`discord_rpc/ipc/`): framing and handshake are shared; a backend only has `connect` (Windows: named pipes `discord-ipc-N`; Linux and macOS will use Unix sockets of that name) and `discord_running`.
+Windows has every backend; Linux records and connects to Discord but has no engine download yet. Everything tied to a system sits behind a small seam, so another system only adds its own file:
+- **Audio** (`audio/`): shared code in `mod.rs` (two recording threads, start handshake, WAV writing in `wav.rs`, the level test); each system's backend has `list_devices` and `capture(source, stop, track)`, selected with `#[path]` in `mod.rs`. `windows.rs` is WASAPI; `linux.rs` is PipeWire through its command-line tools (`pw-dump` for devices, keyed by `node.name`; `pw-record` to stdout; Discord's playback streams are linked to an unlinked stereo recorder with `pw-link` every `LINK_CHECK`, then averaged to mono); `unsupported.rs` returns errors. A backend calls `Track::opened` once its source is open (an error before that fails the start), then `audio(Some(samples) | None)`, and `discord_missing` while Discord isn't running.
+- **Discord IPC** (`discord_rpc/ipc/`): framing and handshake are shared; a backend only has `connect` (Windows: named pipes `discord-ipc-N`; Linux and macOS: Unix sockets of that name in `XDG_RUNTIME_DIR`, `TMPDIR` or `/run/user/<uid>`, with the Flatpak and Snap subfolders) and `discord_running`.
 - **Engine** (`transcription/engine.rs`): `asset(kind)` lists the downloadable builds per system (none outside Windows yet; `EngineKind::available` and the `available` field of `engine_status_command` follow it, and Settings only offers those), `gpu_drivers` checks for the CUDA and Vulkan drivers, `server_exe` and `is_engine_file` use the system's executable and library suffixes.
 - **Small things** use `#[cfg]` in place: `ai.rs` runs the AI command through `cmd /C` or `sh -c`, `hidden_command` hides console windows on Windows. Paths come from Tauri and `dirs` (`%APPDATA%\d-scribe`, `~/.local/share/d-scribe`).
-- Still Windows-worded in the UI: "Windows default" in Audio settings, "Start with Windows".
 
 ## Fake Discord
 
@@ -73,12 +72,12 @@ Logs go to the terminal (WASAPI trace filtered out) and to a file. Log file: `%A
 - **Frontend** (`src/`): React, Vite. Calls Tauri commands for recording, transcription, export, project CRUD, playback.
 - **Backend** (`src-tauri/src/`):
   - `lib.rs`: Tauri commands, transcription orchestration (one `WhisperServer` per model per job, English-turn routing)
-  - `audio/`: capture per system (see Platforms; Windows: WASAPI), 16 kHz mono 16-bit WAV, gaps padded with silence. Others: Discord process loopback by default (`others_device_id` empty), or loopback of a chosen output device. Mic: Windows default or `mic_device_id`. If Discord isn't running or exits mid-recording, records silence and reattaches when a Discord process appears (checked every `PROCESS_CHECK`). Chosen devices that can't be opened fail `start_recording`. `measure_level` backs the Test buttons
+  - `audio/`: capture per system (see Platforms; Windows: WASAPI, Linux: PipeWire), 16 kHz mono 16-bit WAV, gaps padded with silence. Others: Discord process loopback by default (`others_device_id` empty), or loopback of a chosen output device. Mic: system default or `mic_device_id`. If Discord isn't running or exits mid-recording, records silence and reattaches when a Discord process appears (checked every `PROCESS_CHECK`). Chosen devices that can't be opened fail `start_recording`. `measure_level` backs the Test buttons
   - `discord_rpc/`: Discord RPC client, OAuth, token persistence (refresh token), speaking events
   - `session/`: Segment tracking, merge buffer (configurable ms), session state
   - `project.rs`: one folder per recording, `recordings/<YYYY-MM-DD HH.MM place>/` with `recording.json` (the `SessionState` plus a `saved` flag; audio paths stored relative to the folder, resolved on load), `others.wav`, `you.wav`. `create_recording_dir` + `place_name` name the folder at record start ("Call with Name" for DMs, "Server - channel"). `set_project_saved` flips the flag, `save_project` keeps it, `delete_project` removes the whole folder (only inside `recordings/`), `purge_old_recent`, `list_projects_with_meta`
   - `paths.rs`: `recordings_dir`
-  - `tray.rs`: tray icon and menu (status, Open, Quit). Closing the main window hides it (`on_window_event` prevents close). Quit while recording emits `quit-requested`; `Session.tsx` stops, saves and calls `exit_app`. The window is `visible: false` in `tauri.conf.json` and shown in setup unless started with `--minimized` (passed by tauri-plugin-autostart, "Start with Windows" in Settings > Recording). tauri-plugin-single-instance focuses the running copy on a second launch
+  - `tray.rs`: tray icon and menu (status, Open, Quit). Closing the main window hides it (`on_window_event` prevents close). Quit while recording emits `quit-requested`; `Session.tsx` stops, saves and calls `exit_app`. The window is `visible: false` in `tauri.conf.json` and shown in setup unless started with `--minimized` (passed by tauri-plugin-autostart, "Start at login" in Settings > Recording). tauri-plugin-single-instance focuses the running copy on a second launch
   - `transcription/`: `extract_segment` (WAV time-range), `engine` (whisper.cpp download + `whisper-server` process), `remote_api` (OpenAI-compatible API)
 
 ## Conventions
@@ -98,7 +97,7 @@ Logs go to the terminal (WASAPI trace filtered out) and to a file. Log file: `%A
 
 ## Settings
 
-Settings stored in `settings.json` (tauri-plugin-store). Sections: **Recording** (segment merge buffer, unsaved retention days and size limit, recordings folder, auto-record (turning it on asks for confirmation with a short note about recording rules), start with Windows via the autostart plugin, saved immediately), **Audio** (`AudioSettings.tsx`: mic device, source for others, Test buttons; saves on change), **Discord** (optional Client ID), **Manage models** (remote sources CRUD, model registry, add Whisper/remote model), **Selected models** (4 slots: English/Multilingual × Live/Regular). Collapsible headers (collapsed by default). Every setting saves about 400 ms after it changes; there is no Save button.
+Settings stored in `settings.json` (tauri-plugin-store). Sections: **Recording** (segment merge buffer, unsaved retention days and size limit, recordings folder, auto-record (turning it on asks for confirmation with a short note about recording rules), start at login via the autostart plugin, saved immediately), **Audio** (`AudioSettings.tsx`: mic device, source for others, Test buttons; saves on change), **Discord** (optional Client ID), **Manage models** (remote sources CRUD, model registry, add Whisper/remote model), **Selected models** (4 slots: English/Multilingual × Live/Regular). Collapsible headers (collapsed by default). Every setting saves about 400 ms after it changes; there is no Save button.
 
 ## Gotchas
 

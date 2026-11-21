@@ -67,7 +67,7 @@ export function Settings() {
   const [segmentMergeBufferMs, setSegmentMergeBufferMs] = useState(1000);
   const [recentRetentionDays, setRecentRetentionDays] = useState(10);
   const [autoRecord, setAutoRecord] = useState(false);
-  const [startWithWindows, setStartWithWindows] = useState(false);
+  const [startAtLogin, setStartAtLogin] = useState(false);
   const [recentMaxGb, setRecentMaxGb] = useState(20);
   const [recordingsDir, setRecordingsDir] = useState("");
   const [remoteSources, setRemoteSources] = useState<RemoteSource[]>([]);
@@ -159,7 +159,7 @@ export function Settings() {
       setSegmentMergeBufferMs(buffer ?? 1000);
       setRecentRetentionDays(retention ?? 10);
       setAutoRecord((await store.get<boolean>("auto_record")) ?? false);
-      setStartWithWindows(await isAutostartEnabled().catch(() => false));
+      setStartAtLogin(await isAutostartEnabled().catch(() => false));
       setRecentMaxGb((await store.get<number>("recent_max_gb")) ?? 20);
       setRecordingsDir(await invoke<string>("get_recordings_dir").catch(() => ""));
 
@@ -502,18 +502,18 @@ export function Settings() {
                 <label className="checkbox-label">
                   <input
                     type="checkbox"
-                    checked={startWithWindows}
+                    checked={startAtLogin}
                     onChange={async (e) => {
                       const on = e.target.checked;
                       try {
                         await (on ? enableAutostart() : disableAutostart());
-                        setStartWithWindows(on);
+                        setStartAtLogin(on);
                       } catch (err) {
-                        setStatus(`Could not change start with Windows: ${err}`);
+                        setStatus(`Could not change start at login: ${err}`);
                       }
                     }}
                   />
-                  Start with Windows
+                  Start at login
                 </label>
                 <span className="field-hint">
                   Starts d-scribe in the tray when you log in, so automatic recording works without opening it.

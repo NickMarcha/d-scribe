@@ -6,7 +6,7 @@
 //! `list_devices` and `capture`, which opens a `Source` and feeds a `Track` until `stop` is set.
 
 // The stub backend for systems without one never feeds a track.
-#![cfg_attr(not(windows), allow(dead_code))]
+#![cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 
 mod buffer;
 mod wav;
@@ -15,7 +15,11 @@ mod wav;
 #[path = "windows.rs"]
 mod backend;
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+#[path = "linux.rs"]
+mod backend;
+
+#[cfg(not(any(windows, target_os = "linux")))]
 #[path = "unsupported.rs"]
 mod backend;
 

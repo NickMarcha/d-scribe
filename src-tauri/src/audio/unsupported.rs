@@ -1,4 +1,4 @@
-//! Audio backend for systems without one yet. A Linux (PipeWire) or macOS backend goes in its
+//! Audio backend for systems without one yet. A macOS backend goes in its
 //! own file with the same two functions, selected in `mod.rs`.
 
 use super::{AudioDevices, Source, Track};

@@ -61,7 +61,7 @@ export function AudioSettings() {
               persist("mic_device_id", e.target.value);
             }}
           >
-            <option value="">Windows default ({devices.default_input ?? "none"})</option>
+            <option value="">System default ({devices.default_input ?? "none"})</option>
             {missing(micId, devices.inputs) && <option value={micId}>Not connected</option>}
             {devices.inputs.map((d) => (
               <option key={d.id} value={d.id}>
