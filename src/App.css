@@ -31,6 +31,9 @@
   line-height: 1.5;
   color: var(--text);
   background-color: var(--bg);
+  /* Native controls (select lists) follow the page, not the system theme: WebKitGTK under a
+     dark GTK theme otherwise draws light text on our light fields. */
+  color-scheme: light;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -38,6 +41,7 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
+    color-scheme: dark;
     --bg: #18181b;
     --surface: #27272a;
     --surface-hover: #323236;
