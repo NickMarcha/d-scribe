@@ -26,8 +26,8 @@ export async function settle(ms = 1200) {
   }
 }
 
-export async function goToTab(user: User, tab: "Session" | "Settings") {
-  await user.click(screen.getByRole("button", { name: tab }));
+export async function goToTab(user: User, tab: "Recordings" | "Recording" | "Settings") {
+  await user.click(screen.getByRole("tab", { name: tab }));
 }
 
 /** From the recordings list, opens the recording whose row mentions `place` (e.g. "Alpha server"). */

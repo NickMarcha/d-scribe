@@ -64,7 +64,7 @@ describe("settings reach the Session tab", () => {
       expect((backend.settings.language_slots as { regularModel: string }[])[0].regularModel).toBe("small.en"),
     );
 
-    await goToTab(user, "Session");
+    await goToTab(user, "Recordings");
     await openRecording(user, /Alpha server/);
     await clickTranscribe(user);
     const call = await backend.nextCall("transcribe_session_command");
@@ -84,7 +84,7 @@ describe("settings reach the Session tab", () => {
       expect((backend.settings.language_slots as { id: string }[]).map((s) => s.id)).toContain("no"),
     );
 
-    await goToTab(user, "Session");
+    await goToTab(user, "Recordings");
     const picker = screen.getByRole("combobox", { name: "Language" });
     expect(within(picker).queryByRole("option", { name: "Norwegian" })).toBeInTheDocument();
   });
@@ -100,7 +100,7 @@ describe("settings reach the Session tab", () => {
     await act(async () => call.resolve(modelPath("large-v3")));
     await waitFor(() => expect(within(modelRow("large-v3")).getByText("Installed")).toBeInTheDocument());
 
-    await goToTab(user, "Session");
+    await goToTab(user, "Recordings");
     expect(screen.queryByRole("button", { name: "Download large-v3" })).toBeNull();
     expect(screen.getByRole("button", { name: "Transcribe" })).toBeEnabled();
   });
@@ -112,7 +112,7 @@ describe("downloads that finish while you are on another tab", () => {
     const user = await renderApp();
 
     const call = await startModelDownloadInSettings(user, backend, "large-v3");
-    await goToTab(user, "Session");
+    await goToTab(user, "Recordings");
     await goToTab(user, "Settings");
     await openManageModels(user);
     backend.installedModels.push("large-v3");
@@ -133,7 +133,7 @@ describe("downloads that finish while you are on another tab", () => {
     const call = await backend.nextCall("download_engine_command");
     expect(call.args.kind).toBe("vulkan");
 
-    await goToTab(user, "Session");
+    await goToTab(user, "Recordings");
     await goToTab(user, "Settings");
     await openManageModels(user);
     backend.engine = { ...backend.engine, vulkan: true, active: "vulkan" };
@@ -205,7 +205,7 @@ describe("downloads that finish while you are on another tab", () => {
     const user = await renderApp();
 
     const call = await startModelDownloadInSettings(user, backend, "large-v3");
-    await goToTab(user, "Session");
+    await goToTab(user, "Recordings");
     await act(async () => call.reject("Network unreachable while fetching large-v3"));
     await settle(200);
     await goToTab(user, "Settings");
@@ -227,7 +227,7 @@ describe("downloads that finish while you are on another tab", () => {
     await openManageModels(user);
     await user.click(await screen.findByRole("button", { name: /Download GPU \(Vulkan\) engine/ }));
     const call = await backend.nextCall("download_engine_command");
-    await goToTab(user, "Session");
+    await goToTab(user, "Recordings");
     await act(async () => call.reject("Engine server returned 503"));
     await settle(200);
     await goToTab(user, "Settings");
@@ -274,7 +274,7 @@ describe("one download per model", () => {
     const user = await renderApp();
 
     await startModelDownloadInSettings(user, backend, "large-v3");
-    await goToTab(user, "Session");
+    await goToTab(user, "Recordings");
     await openRecording(user, /Alpha server/);
     await clickIfPossible(user, screen.queryByRole("button", { name: /Download large-v3/ }));
     await settle(300);

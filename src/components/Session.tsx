@@ -61,8 +61,23 @@ const DEFAULT_LANGUAGE_SLOTS: LanguageSlot[] = [
 /** How long you can be alone in the channel before an automatic recording stops. */
 const AUTO_STOP_GRACE_MS = 60_000;
 
-export function Session() {
+/**
+ * "recordings": the list and an opened recording. "recording": the recording in progress.
+ * One component shows both, so neither loses its state when you switch tabs.
+ */
+export type SessionView = "recordings" | "recording";
+
+export function Session({
+  view,
+  onRecordingChange,
+}: {
+  view: SessionView;
+  /** Called when a recording starts (`manual`: you clicked Start, not auto-record) and stops. */
+  onRecordingChange?: (recording: boolean, manual: boolean) => void;
+}) {
   const [recording, setRecording] = useState(false);
+  /** The recording in progress transcribes as it goes. */
+  const [liveMode, setLiveMode] = useState(false);
   const [session, setSession] = useState<SessionState | null>(null);
   const [projects, setProjects] = useState<ProjectMeta[]>([]);
   const [retention, setRetention] = useState({ days: 10, maxGb: 20 });
@@ -106,6 +121,10 @@ export function Session() {
 
   const currentPathRef = useRef(currentProjectPath);
   currentPathRef.current = currentProjectPath;
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const onRecordingChangeRef = useRef(onRecordingChange);
+  onRecordingChangeRef.current = onRecordingChange;
 
   const loadProjects = useCallback(async () => {
     try {
@@ -213,8 +232,8 @@ export function Session() {
     await invoke("save_project_command", { path: currentProjectPath, state: latest });
   }
 
-  /** Returns whether recording started. */
-  async function startRecording(liveRealtime = false): Promise<boolean> {
+  /** Returns whether recording started. `manual`: you clicked Start (auto-record passes false). */
+  async function startRecording(liveRealtime = false, manual = true): Promise<boolean> {
     if (liveRealtime) {
       const modelId = getLiveModelId();
       const modelType = getModelType(modelId);
@@ -276,13 +295,12 @@ export function Session() {
           othersDeviceId: (await store.get<string>("others_device_id")) || null,
         },
       };
-      await flushPendingSave();
       await invoke("start_recording", args);
       setRecording(true);
-      setSession(null);
-      setCurrentProjectPath(null);
+      setLiveMode(liveRealtime);
       setLiveSegments([]);
       setLiveTexts([]);
+      onRecordingChangeRef.current?.(true, manual);
       setStatus(liveRealtime ? "Recording with live transcription. Text appears as people speak." : "Recording. Join a voice channel and speak.");
       return true;
     } catch (e) {
@@ -295,18 +313,36 @@ export function Session() {
     setStatus("Stopping...");
     try {
       const state = await invoke<SessionState | null>("stop_recording");
+      // Read before telling App, which moves you off the Recording tab.
+      const watching = viewRef.current === "recording";
       setRecording(false);
-      setSession(state);
+      onRecordingChangeRef.current?.(false, false);
+      let path: string | null = null;
+      let saveError = "";
       if (state) {
         try {
-          const path = await invoke<string>("auto_save_project_command", { state });
-          setCurrentProjectPath(path);
-          currentPathRef.current = path; // so loadProjects below never purges it
+          path = await invoke<string>("auto_save_project_command", { state });
         } catch (e) {
-          setStatus(`Auto-save failed: ${e}`);
+          saveError = `Auto-save failed: ${e}`;
         }
       }
-      setStatus(state ? "Recording stopped. You can edit the transcript and export it." : "");
+      // Open the finished recording if you were following it or had nothing open; otherwise
+      // leave what you're reading alone (an automatic stop shouldn't pull you away).
+      const open = !!state && (watching || !sessionRef.current);
+      if (open) {
+        await flushPendingSave();
+        setSession(state);
+        setCurrentProjectPath(path);
+        currentPathRef.current = path; // so loadProjects below never purges it
+      }
+      setStatus(
+        saveError ||
+          (!state
+            ? ""
+            : open
+              ? "Recording stopped. You can edit the transcript and export it."
+              : "Recording stopped and saved. It's in the recordings list."),
+      );
       loadProjects();
     } catch (e) {
       setStatus(`Failed to stop: ${e}`);
@@ -368,7 +404,7 @@ export function Session() {
         if (recordingRef.current || !channelId || !withOthers || a.skipChannelId === channelId) return;
         const store = await load("settings.json", { defaults: {}, autoSave: true });
         if (!(await store.get<boolean>("auto_record"))) return;
-        if (await recordingActions.current.startRecording(false)) {
+        if (await recordingActions.current.startRecording(false, false)) {
           a.channelId = channelId;
           a.aloneSince = null;
           setStatus(`Recording started automatically in ${info?.channel_name || "the call"}.`);
@@ -734,8 +770,8 @@ export function Session() {
     }
   }
 
-  const segments = recording ? liveSegments : (session?.segments ?? []);
-  const texts = recording ? liveTexts : (session?.transcript_texts ?? []);
+  const segments = session?.segments ?? [];
+  const texts = session?.transcript_texts ?? [];
 
   const playAudio = useCallback(
     (modeOverride?: "remote" | "local" | "both") => {
@@ -825,7 +861,7 @@ export function Session() {
     const observer = new ResizeObserver(() => setHeadHeight(el.offsetHeight));
     observer.observe(el);
     return () => observer.disconnect();
-  }, [session != null, recording]);
+  }, [session != null, recording, view]);
 
   const pauseAudio = useCallback(() => {
     audioRemoteRef.current?.pause();
@@ -929,6 +965,11 @@ export function Session() {
     return [...map].map(([id, name]) => ({ id, name }));
   })();
 
+  const liveSpeakers: Speaker[] = [...new Map(liveSegments.map((seg) => [seg.user_id, seg.speaker_name ?? seg.user_id]))].map(
+    ([id, name]) => ({ id, name }),
+  );
+  const showRecording = view === "recording" && recording;
+
   const canTranscribe = !(() => {
     const modelType = getModelType(getRegularModelId());
     return modelType === "remote" && !resolveRemoteConfig(getRegularModelId());
@@ -936,11 +977,53 @@ export function Session() {
 
   return (
     <div className="session" style={{ ["--session-head-h" as string]: `${headHeight}px` }}>
-      {!recording && !session && <h2>Recordings</h2>}
+      {showRecording && (
+        <>
+          <div className="session-head" ref={headRef}>
+            <div className="session-head-row">
+              <span className="recording-indicator">● Recording</span>
+              <span className="session-title">{liveMode ? "Live transcript" : "Who is speaking"}</span>
+              <div className="session-head-actions">
+                <button type="button" className="stop-btn" onClick={stopRecording}>
+                  Stop recording
+                </button>
+              </div>
+            </div>
+            {status && <p className="session-status">{status}</p>}
+            {!liveMode && (
+              <p className="field-hint">Transcribe the recording after you stop it, or use Start live recording next time to see text as people speak.</p>
+            )}
+          </div>
+          <Transcript
+            data={{ segments: liveSegments, texts: liveTexts }}
+            activeIndex={null}
+            editable={false}
+            speakers={liveSpeakers}
+            onSeek={() => {}}
+            onEdit={() => {}}
+            canUndo={false}
+            canRedo={false}
+            onUndo={() => {}}
+            onRedo={() => {}}
+            models={[]}
+            retranscribeModelId=""
+            onRetranscribeModelChange={() => {}}
+            onRetranscribe={() => {}}
+            retranscribingIndex={null}
+            retranscribeDisabled
+          />
+        </>
+      )}
 
-      {!recording && !session && (
+      {!showRecording && !session && <h2>Recordings</h2>}
+
+      {!showRecording && !session && (
         <div className="session-idle">
-          <p>Connect to Discord in Settings, join a voice channel, then start recording.</p>
+          <p>
+            {recording
+              ? "Recording now. The Recording tab shows who is speaking and has the Stop button."
+              : "Connect to Discord in Settings, join a voice channel, then start recording."}
+          </p>
           <div className="form-group">
             <label htmlFor="language-select">Language</label>
             <select
@@ -956,6 +1039,8 @@ export function Session() {
             </select>
           </div>
           <div className="button-row">
+            {!recording && (
+              <>
             <button type="button" onClick={() => startRecording(false)}>
               Start recording
             </button>
@@ -973,13 +1058,17 @@ export function Session() {
             >
               Start live recording
             </button>
+              </>
+            )}
             <button type="button" onClick={loadProject}>
               Open file
             </button>
           </div>
-          <p className="field-hint" style={{ marginTop: "0.5rem" }}>
-            Live recording transcribes each segment as it ends. Set up a live model or remote API in Settings first.
-          </p>
+          {!recording && (
+            <p className="field-hint" style={{ marginTop: "0.5rem" }}>
+              Live recording transcribes each segment as it ends. Set up a live model or remote API in Settings first.
+            </p>
+          )}
           <RecordingsOverview
             projects={projects}
             retentionDays={retention.days}
@@ -993,21 +1082,9 @@ export function Session() {
         </div>
       )}
 
-      {(session || recording) && (
+      {!showRecording && session && (
         <div className="session-head" ref={headRef}>
           <div className="session-head-row">
-            {recording ? (
-              <>
-                <span className="recording-indicator">● Recording</span>
-                <span className="session-title">Live transcript</span>
-                <div className="session-head-actions">
-                  <button type="button" className="stop-btn" onClick={stopRecording}>
-                    Stop recording
-                  </button>
-                </div>
-              </>
-            ) : (
-              session && (
                 <>
                   <button type="button" className="link-button" onClick={backToRecordings}>
                     Recordings
@@ -1127,10 +1204,7 @@ export function Session() {
                     </Menu>
                   </div>
                 </>
-              )
-            )}
           </div>
-          {session && !recording && (
             <PlaybackBar
               isPlaying={isPlaying}
               onPlay={() => playAudio()}
@@ -1146,7 +1220,6 @@ export function Session() {
               duration={playbackDuration}
               hasAudio={!!(session.audio_paths?.loopback || session.audio_paths?.microphone)}
             />
-          )}
           {status && <p className="session-status">{status}</p>}
         </div>
       )}
@@ -1176,11 +1249,11 @@ export function Session() {
         </>
       )}
 
-      {(session || recording) && (
+      {!showRecording && session && (
         <Transcript
-          data={recording || !session ? { segments: liveSegments, texts: liveTexts } : transcriptData(session)}
+          data={transcriptData(session)}
           activeIndex={activeSegmentIndex}
-          editable={!recording && !!session}
+          editable
           speakers={speakers}
           onSeek={seekTo}
           onEdit={applyEdit}
@@ -1195,7 +1268,7 @@ export function Session() {
           retranscribingIndex={retranscribing && retranscribing.sessionId === session?.session_id ? retranscribing.index : null}
           retranscribeDisabled={busyTranscribing}
           extraViews={
-            session && !recording
+            session
               ? [
                   { id: "stats", label: "Stats", render: () => <StatsPanel segments={segments} texts={texts} collapsed={false} /> },
                   {
@@ -1236,7 +1309,7 @@ export function Session() {
         </div>
       )}
 
-      {status && !session && !recording && <p className="status">{status}</p>}
+      {status && !session && !showRecording && <p className="status">{status}</p>}
     </div>
   );
 }

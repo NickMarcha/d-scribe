@@ -7,11 +7,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
 import "./App.css";
 
-type Tab = "session" | "settings";
+type Tab = "recordings" | "recording" | "settings";
 type DiscordState = "InVoice" | "Idle" | "Disconnected";
 
 function App() {
-  const [activeTab, setActiveTab] = useState<Tab>("session");
+  const [activeTab, setActiveTab] = useState<Tab>("recordings");
+  /** A recording is in progress; its tab shows only then. */
+  const [recording, setRecording] = useState(false);
   const [appDataDir, setAppDataDir] = useState<string>("");
   const [logFilePath, setLogFilePath] = useState<string>("");
   const [version, setVersion] = useState<string>("");
@@ -73,14 +75,31 @@ function App() {
     <div className="app">
       <header className="app-toolbar">
         <span className="app-name">d-scribe</span>
-        <nav className="tabs">
+        <nav className="tabs" role="tablist">
           <button
-            className={activeTab === "session" ? "active" : ""}
-            onClick={() => setActiveTab("session")}
+            role="tab"
+            aria-selected={activeTab === "recordings"}
+            className={activeTab === "recordings" ? "active" : ""}
+            onClick={() => setActiveTab("recordings")}
           >
-            Session
+            Recordings
           </button>
+          {recording && (
+            <button
+              role="tab"
+              aria-selected={activeTab === "recording"}
+              className={activeTab === "recording" ? "active" : ""}
+              onClick={() => setActiveTab("recording")}
+            >
+              <span className="recording-indicator" aria-hidden="true">
+                ●
+              </span>{" "}
+              Recording
+            </button>
+          )}
           <button
+            role="tab"
+            aria-selected={activeTab === "settings"}
             className={activeTab === "settings" ? "active" : ""}
             onClick={() => {
               setActiveTab("settings");
@@ -142,9 +161,17 @@ function App() {
       </header>
 
       <div className="tab-content">
-        {/* Both tabs stay mounted so an open session or recording survives a visit to Settings. */}
-        <div hidden={activeTab !== "session"}>
-          <Session />
+        {/* Session stays mounted so an open recording and the one in progress survive a visit to Settings. */}
+        <div hidden={activeTab === "settings"}>
+          <Session
+            view={activeTab === "recording" ? "recording" : "recordings"}
+            onRecordingChange={(on, manual) => {
+              setRecording(on);
+              // Show a recording you started; auto-record starts quietly.
+              if (on && manual) setActiveTab("recording");
+              if (!on) setActiveTab((tab) => (tab === "recording" ? "recordings" : tab));
+            }}
+          />
         </div>
         {activeTab === "settings" && (
           <>
