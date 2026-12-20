@@ -37,10 +37,11 @@ fn has_scope(scope: &str) -> bool {
 /// User-facing message for when Discord refuses the requested scopes.
 fn scope_rejected_message(detail: &str) -> String {
     format!(
-        "This Discord app is not allowed to use the permissions d-scribe asks for ({}). \
-         Only the app owner and App Testers can use them. In the Discord Developer Portal, \
-         add your Discord account as an App Tester for this app, or ask the app owner to add you. \
-         Discord said: {}",
+        "This Discord account is not allowed to use the permissions d-scribe asks for ({}). \
+         Only accounts on the app's App Testers list can use them, and that includes the app's \
+         owner. In the Discord Developer Portal, add this account under App Testers, or ask the \
+         app owner to add you. If you switch between accounts in Discord, check which one is \
+         active. Discord said: {}",
         OAUTH_SCOPES.join(", "),
         detail
     )
@@ -259,6 +260,7 @@ mod connection {
         v.get(key).and_then(|v| v.as_str())
     }
 
+    #[derive(Debug)]
     enum RpcError {
         /// Discord answered the command with an ERROR event.
         Command { code: Option<i64>, message: String },
@@ -466,7 +468,13 @@ mod connection {
             loop {
                 let p = self.next_payload().await?;
                 match str_field(&p, "evt") {
-                    Some("READY") => return Ok(()),
+                    Some("READY") => {
+                        // Discord answers as whichever account is active, which changes when
+                        // you switch accounts in Discord.
+                        let user = p.pointer("/data/user/username").and_then(Value::as_str).unwrap_or("unknown");
+                        info!("[discord-rpc] READY, Discord is signed in as {}", user);
+                        return Ok(());
+                    }
                     Some("ERROR") => {
                         return Err(RpcError::from_data(p.get("data").unwrap_or(&Value::Null)).into())
                     }
@@ -748,7 +756,7 @@ mod connection {
     }
 
     async fn authorize(conn: &mut Conn, client_id: &str) -> Result<TokenSet, String> {
-        info!("[discord-rpc] Sending AUTHORIZE (approve in Discord popup)...");
+        info!("[discord-rpc] Sending AUTHORIZE for app {} (approve in Discord popup)...", client_id);
         let pkce = Pkce::generate();
         let data = conn
             .request(
@@ -762,7 +770,10 @@ mod connection {
                 None,
             )
             .await
-            .map_err(authorize_error)?;
+            .map_err(|e| {
+                warn!("[discord-rpc] AUTHORIZE refused: {:?}", e);
+                authorize_error(e)
+            })?;
         let code = str_field(&data, "code").ok_or_else(|| {
             "Discord did not return an authorization code. Approve the request in the Discord popup."
                 .to_string()
