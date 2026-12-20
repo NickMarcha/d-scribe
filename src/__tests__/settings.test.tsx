@@ -67,7 +67,7 @@ describe("settings reach the Session tab", () => {
     await goToTab(user, "Recordings");
     await openRecording(user, /Alpha server/);
     await clickTranscribe(user);
-    const call = await backend.nextCall("transcribe_session_command");
+    const call = await backend.nextCall("transcribe_recording");
     expect(modelArgs(call)).toContain("small.en");
     expect(modelArgs(call)).not.toContain("medium.en");
   });

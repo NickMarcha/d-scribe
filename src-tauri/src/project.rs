@@ -6,6 +6,7 @@ use crate::session::SessionState;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 pub const PROJECT_FILE: &str = "recording.json";
 pub const OTHERS_AUDIO: &str = "others.wav";
@@ -26,9 +27,64 @@ fn read_project_file(path: &Path) -> Option<ProjectFile> {
     serde_json::from_str(&json).ok()
 }
 
+/// Writes to a temp file next to `path` and renames it, so a reader never sees half a file.
 fn write_project_file(path: &Path, file: &ProjectFile) -> Result<(), String> {
     let json = serde_json::to_string_pretty(file).map_err(|e| e.to_string())?;
-    std::fs::write(path, json).map_err(|e| e.to_string())
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, json).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+static FILE_LOCKS: Mutex<Vec<(PathBuf, Arc<Mutex<()>>)>> = Mutex::new(Vec::new());
+
+/// Read, change and write `recording.json` while holding that file's lock, so the window's
+/// saves and the backend's writes (transcription) never overwrite each other halfway.
+fn patch_project(path: &Path, change: impl FnOnce(&mut ProjectFile) -> Result<(), String>) -> Result<(), String> {
+    let lock = {
+        let mut locks = FILE_LOCKS.lock().unwrap();
+        match locks.iter().find(|(p, _)| p == path) {
+            Some((_, l)) => l.clone(),
+            None => {
+                let l = Arc::new(Mutex::new(()));
+                locks.push((path.to_path_buf(), l.clone()));
+                l
+            }
+        }
+    };
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let mut file = match read_project_file(path) {
+        Some(f) => f,
+        None if path.exists() => return Err("Could not read the recording".into()),
+        None => return Err("The recording no longer exists".into()),
+    };
+    change(&mut file)?;
+    write_project_file(path, &file)
+}
+
+/// Text for one segment, found by its start and end time.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SegmentText {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub text: String,
+}
+
+/// Puts transcribed texts on the segments with the same start and end time. Segments split,
+/// merged or deleted since keep what they have. Returns the texts that found their segment.
+pub fn place_texts(path: &Path, texts: &[SegmentText]) -> Result<Vec<SegmentText>, String> {
+    let mut placed = Vec::new();
+    patch_project(path, |file| {
+        let s = &mut file.state;
+        s.transcript_texts.resize(s.segments.len(), String::new());
+        for t in texts {
+            if let Some(i) = s.segments.iter().position(|seg| seg.start_ms == t.start_ms && seg.end_ms == t.end_ms) {
+                s.transcript_texts[i] = t.text.clone();
+                placed.push(t.clone());
+            }
+        }
+        Ok(())
+    })?;
+    Ok(placed)
 }
 
 /// Audio path as stored: just the file name when it sits in the recording's folder.
@@ -53,11 +109,16 @@ fn folder_of(path: &Path) -> Result<&Path, String> {
 /// Writes `state` to `path`, keeping the saved flag already on disk.
 pub fn save_project(path: &Path, state: &SessionState) -> Result<(), String> {
     let dir = folder_of(path)?;
-    let saved = read_project_file(path).is_some_and(|f| f.saved);
     let mut state = state.clone();
     state.audio_paths.loopback = relative_to(dir, &state.audio_paths.loopback);
     state.audio_paths.microphone = relative_to(dir, &state.audio_paths.microphone);
-    write_project_file(path, &ProjectFile { state, saved })
+    if !path.exists() {
+        return write_project_file(path, &ProjectFile { state, saved: false });
+    }
+    patch_project(path, |file| {
+        file.state = state;
+        Ok(())
+    })
 }
 
 pub fn load_project(path: &Path) -> Result<SessionState, String> {
@@ -101,9 +162,10 @@ pub fn delete_project(app: &tauri::AppHandle, path: &Path) -> Result<(), String>
 }
 
 pub fn set_project_saved(path: &Path, saved: bool) -> Result<(), String> {
-    let mut file = read_project_file(path).ok_or("Could not read the recording")?;
-    file.saved = saved;
-    write_project_file(path, &file)
+    patch_project(path, |file| {
+        file.saved = saved;
+        Ok(())
+    })
 }
 
 /// Total size of the files in a folder, in bytes.
@@ -134,19 +196,19 @@ fn project_files(app: &tauri::AppHandle) -> Result<Vec<PathBuf>, String> {
 }
 
 /// Delete unsaved recordings: first those older than `retention_days`, then the oldest until
-/// the rest fit in `max_bytes` (0 = no size limit). The recording at `keep_path` (the one open
-/// in the app) is never deleted.
+/// the rest fit in `max_bytes` (0 = no size limit). Recordings at `keep_paths` (open in the
+/// app) are never deleted.
 pub fn purge_old_recent(
     app: &tauri::AppHandle,
     retention_days: u64,
     max_bytes: u64,
-    keep_path: Option<&str>,
+    keep_paths: &[String],
 ) -> Result<u32, String> {
     let cutoff = (chrono::Utc::now() - chrono::Duration::days(retention_days as i64)).timestamp() as u64;
     // (created_at, size, path), newest first
     let mut entries: Vec<(u64, u64, PathBuf)> = Vec::new();
     for path in project_files(app)? {
-        if keep_path.is_some_and(|k| Path::new(k) == path) {
+        if keep_paths.iter().any(|k| Path::new(k) == path) {
             continue;
         }
         let Some(file) = read_project_file(&path) else { continue };
@@ -319,5 +381,73 @@ mod tests {
         assert_eq!(place_name(None, Some(""), Some(3), &labels, Some("1")), "Group call with Haaroon");
         assert_eq!(place_name(None, None, Some(1), &HashMap::new(), None), "Direct call");
         assert_eq!(safe_folder_name("a/b: c. ", 80), "a_b_ c");
+    }
+
+    fn state_with(segments: &[(u64, u64)]) -> SessionState {
+        let mut s: SessionState = serde_json::from_value(serde_json::json!({
+            "session_id": "test", "created_at": 0, "guild_name": null, "guild_id": null,
+            "channel_name": null, "channel_id": null, "self_user_id": null,
+            "segments": [], "transcript_texts": [],
+            "audio_paths": { "loopback": null, "microphone": null }
+        }))
+        .unwrap();
+        s.segments = segments
+            .iter()
+            .map(|&(start_ms, end_ms)| crate::session::SessionSegment {
+                start_ms,
+                end_ms,
+                user_id: "u".into(),
+                speaker_name: None,
+            })
+            .collect();
+        s.transcript_texts = vec![String::new(); segments.len()];
+        s
+    }
+
+    fn temp_project() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("d-scribe-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join(PROJECT_FILE)
+    }
+
+    fn text(start_ms: u64, end_ms: u64, text: &str) -> SegmentText {
+        SegmentText { start_ms, end_ms, text: text.into() }
+    }
+
+    #[test]
+    fn texts_land_on_segments_by_time_and_keep_the_saved_flag() {
+        let path = temp_project();
+        save_project(&path, &state_with(&[(0, 1000), (2000, 3000), (5000, 6000)])).unwrap();
+        set_project_saved(&path, true).unwrap();
+        // Meanwhile the first two segments were merged in the window.
+        save_project(&path, &state_with(&[(0, 3000), (5000, 6000)])).unwrap();
+
+        let placed = place_texts(&path, &[text(0, 1000, "gone"), text(5000, 6000, "kept")]).unwrap();
+
+        assert_eq!(placed, vec![text(5000, 6000, "kept")]);
+        let state = load_project(&path).unwrap();
+        assert_eq!(state.transcript_texts, vec!["".to_string(), "kept".to_string()]);
+        assert!(read_project_file(&path).unwrap().saved);
+    }
+
+    #[test]
+    fn writers_on_one_file_wait_for_each_other() {
+        let path = temp_project();
+        let segments: Vec<(u64, u64)> = (0..40).map(|i| (i * 1000, i * 1000 + 500)).collect();
+        save_project(&path, &state_with(&segments)).unwrap();
+        let threads: Vec<_> = segments
+            .iter()
+            .map(|&(a, b)| {
+                let path = path.clone();
+                std::thread::spawn(move || place_texts(&path, &[text(a, b, &a.to_string())]).unwrap())
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        let state = load_project(&path).unwrap();
+        for (i, (a, _)) in segments.iter().enumerate() {
+            assert_eq!(state.transcript_texts[i], a.to_string());
+        }
     }
 }

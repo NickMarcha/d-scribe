@@ -112,7 +112,12 @@ pub fn list_audio_devices() -> Result<AudioDevices, String> {
 /// Handle to control an active audio capture session.
 pub struct AudioCaptureHandle {
     stop_flag: Arc<AtomicBool>,
+    /// Each recording thread sends once its WAV file is finished.
+    finished: mpsc::Receiver<()>,
 }
+
+/// How long Stop waits for the WAV files to be finished.
+const FINISH_TIMEOUT: Duration = Duration::from_secs(10);
 
 type CaptureFn = fn(&Source, &AtomicBool, &mut dyn Track) -> Result<(), String>;
 
@@ -144,9 +149,11 @@ fn start_with(
     let stop_flag = Arc::new(AtomicBool::new(false));
     let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
 
+    let (finished_tx, finished) = mpsc::channel::<()>();
     for (source, path, buffer) in tracks {
         let stop = stop_flag.clone();
         let ready = ready_tx.clone();
+        let finished_tx = finished_tx.clone();
         thread::spawn(move || {
             let mut track = FileTrack { path, buffer, ready: Some(ready), recorder: None };
             let captured = capture(&source, &stop, &mut track);
@@ -157,6 +164,7 @@ fn start_with(
                     let _ = ready.send(Err(e));
                 }
             }
+            let _ = finished_tx.send(());
         });
     }
     drop(ready_tx);
@@ -171,12 +179,20 @@ fn start_with(
             return Err(e);
         }
     }
-    Ok(AudioCaptureHandle { stop_flag })
+    Ok(AudioCaptureHandle { stop_flag, finished })
 }
 
-/// Stop an active audio capture session.
+/// Stops recording and waits until both WAV files are finished, so they can be read right away.
 pub fn stop_audio_capture(handle: AudioCaptureHandle) -> Result<(), String> {
     handle.stop_flag.store(true, Ordering::SeqCst);
+    let deadline = std::time::Instant::now() + FINISH_TIMEOUT;
+    for _ in 0..2 {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if handle.finished.recv_timeout(left).is_err() {
+            log::error!("[audio] A recording thread did not finish within {:?}", FINISH_TIMEOUT);
+            return Err("The audio files were not finished in time. The recording may be cut short.".into());
+        }
+    }
     Ok(())
 }
 
@@ -302,9 +318,9 @@ mod tests {
         let handle = start_with(beeping, tracks(&dir, &AudioSources::default()), Duration::from_secs(5)).unwrap();
         thread::sleep(Duration::from_millis(100));
         stop_audio_capture(handle).unwrap();
+        // Stop returns once both files are finished: they read without waiting.
         for name in ["others.wav", "you.wav"] {
             let path = dir.join(name);
-            wait_for_file(&path);
             let s = samples(&path);
             assert!(s[..160].iter().all(|&x| x == 1000), "{name} starts with the beep");
             assert!(s.len() >= 100 * 16, "{name} is padded to wall-clock time ({} samples)", s.len());

@@ -1,0 +1,44 @@
+import { invoke } from "@tauri-apps/api/core";
+import { createStore } from "../store";
+import { getSetting } from "../settingsStore";
+import type { ProjectMeta } from "../components/RecordingsOverview";
+import { flushDoc, openPaths } from "./docs";
+
+/** The recordings list, newest first. */
+const recordings = createStore<ProjectMeta[]>([]);
+export const useRecordings = recordings.use;
+
+/** Retention for unsaved recordings, from Settings. */
+export async function retention() {
+  return {
+    days: (await getSetting<number>("recent_retention_days")) ?? 10,
+    maxGb: (await getSetting<number>("recent_max_gb")) ?? 20,
+  };
+}
+
+/** Deletes expired unsaved recordings (never one that is open), then reads the list again. */
+export async function refreshRecordings() {
+  try {
+    const { days, maxGb } = await retention();
+    await invoke("purge_recent_command", {
+      retentionDays: days,
+      maxBytes: Math.round(maxGb * 1024 ** 3),
+      keepPaths: openPaths(),
+    });
+    recordings.set(await invoke<ProjectMeta[]>("list_projects_with_meta_command"));
+  } catch (e) {
+    console.error("Failed to list recordings:", e);
+  }
+}
+
+/** Save keeps a recording until you delete it; unsaved ones are cleaned up after a while. */
+export async function setSaved(path: string, saved: boolean) {
+  await flushDoc(path);
+  await invoke("set_project_saved_command", { path, saved });
+  await refreshRecordings();
+}
+
+export async function deleteRecording(path: string) {
+  await invoke("delete_project_command", { path });
+  await refreshRecordings();
+}

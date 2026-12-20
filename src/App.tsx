@@ -3,6 +3,7 @@ import { Settings } from "./components/Settings";
 import { Session } from "./components/Session";
 import { UpdateCheck, UpdateNotice, useUpdater } from "./components/UpdateNotice";
 import { TaskBar } from "./components/TaskBar";
+import { useRecorder } from "./recorder";
 import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
 import "./App.css";
@@ -13,7 +14,7 @@ type DiscordState = "InVoice" | "Idle" | "Disconnected";
 function App() {
   const [activeTab, setActiveTab] = useState<Tab>("recordings");
   /** A recording is in progress; its tab shows only then. */
-  const [recording, setRecording] = useState(false);
+  const { recording, startedBy } = useRecorder();
   const [appDataDir, setAppDataDir] = useState<string>("");
   const [logFilePath, setLogFilePath] = useState<string>("");
   const [version, setVersion] = useState<string>("");
@@ -25,6 +26,12 @@ function App() {
     channel_name?: string;
     self_username?: string;
   } | null>(null);
+
+  // Show a recording you started; auto-record starts quietly. Leave its tab when it stops.
+  useEffect(() => {
+    if (recording && startedBy === "you") setActiveTab("recording");
+    if (!recording) setActiveTab((tab) => (tab === "recording" ? "recordings" : tab));
+  }, [recording, startedBy]);
 
   useEffect(() => {
     async function checkConnection() {
@@ -163,15 +170,7 @@ function App() {
       <div className="tab-content">
         {/* Session stays mounted so an open recording and the one in progress survive a visit to Settings. */}
         <div hidden={activeTab === "settings"}>
-          <Session
-            view={activeTab === "recording" ? "recording" : "recordings"}
-            onRecordingChange={(on, manual) => {
-              setRecording(on);
-              // Show a recording you started; auto-record starts quietly.
-              if (on && manual) setActiveTab("recording");
-              if (!on) setActiveTab((tab) => (tab === "recording" ? "recordings" : tab));
-            }}
-          />
+          <Session view={activeTab === "recording" ? "recording" : "recordings"} />
         </div>
         {activeTab === "settings" && (
           <>

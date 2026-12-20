@@ -1,7 +1,7 @@
 // In-memory stand-in for the Rust backend, wired up through mockIPC.
 //
 // - settings.json lives in `backend.settings` (plugin:store|* commands).
-// - Recordings live in `backend.projects`, keyed by path. load/save/auto_save read and write it.
+// - Recordings live in `backend.projects`, keyed by path. load/save/stop_recording read and write it.
 // - Long jobs (downloads, transcription, AI) are "controlled": each call returns a promise the
 //   test settles through `backend.nextCall(cmd)` / `backend.pendingCalls(cmd)`.
 // - Every invoke is recorded in `backend.calls`.
@@ -35,6 +35,12 @@ export interface SessionState {
   ai_outputs?: { prompt_name: string; output: string; created_at: number }[];
 }
 
+export interface SegmentText {
+  start_ms: number;
+  end_ms: number;
+  text: string;
+}
+
 export interface EngineStatus {
   system: boolean;
   systemSupported: boolean;
@@ -64,7 +70,7 @@ export interface PendingCall<T = unknown> extends Call {
 /** Commands that return a promise the test settles. */
 export const DEFAULT_CONTROLLED = [
   "download_model_command",
-  "transcribe_session_command",
+  "transcribe_recording",
   "run_ai_command",
   "download_engine_command",
 ];
@@ -104,7 +110,7 @@ export class FakeBackend {
   controlled: Set<string>;
   /** Returned by `stop_recording`. */
   nextRecording: SessionState | null = null;
-  /** Path `auto_save_project_command` stores a state under. */
+  /** Path `stop_recording` saves the recording under. */
   autoSavePath: (state: SessionState) => string = (state) => recordingPath(state.session_id);
   /** Per-command overrides; take precedence over the built-in handlers. */
   handlers: Record<string, (args: Args) => unknown> = {};
@@ -174,6 +180,29 @@ export class FakeBackend {
         },
       });
     });
+  }
+
+  /**
+   * Finishes a `transcribe_recording` call the way the backend does: writes the texts into the
+   * recording on disk (matched to segments by time), announces it with `recording-changed`, and
+   * returns the texts placed.
+   */
+  completeTranscription(call: PendingCall<unknown>, texts: SegmentText[]) {
+    const path = call.args.path as string;
+    const state = this.projects.get(path);
+    const placed: SegmentText[] = [];
+    if (state) {
+      while (state.transcript_texts.length < state.segments.length) state.transcript_texts.push("");
+      for (const t of texts) {
+        const i = state.segments.findIndex((s) => s.start_ms === t.start_ms && s.end_ms === t.end_ms);
+        if (i >= 0) {
+          state.transcript_texts[i] = t.text;
+          placed.push(t);
+        }
+      }
+      this.emit("recording-changed", { path, texts: placed });
+    }
+    call.resolve(placed);
   }
 
   resolveAll(cmd: string, value: unknown) {
@@ -305,12 +334,6 @@ export class FakeBackend {
       case "save_project_command":
         this.projects.set(args.path, clone(args.state));
         return null;
-      case "auto_save_project_command": {
-        const path = this.autoSavePath(args.state);
-        this.projects.set(path, clone(args.state));
-        if (!this.saved.has(path)) this.saved.set(path, false);
-        return path;
-      }
       case "set_project_saved_command":
         this.saved.set(args.path, args.saved);
         return null;
@@ -320,16 +343,20 @@ export class FakeBackend {
         return null;
       case "start_recording":
         return null;
-      case "stop_recording":
-        return clone(this.nextRecording);
+      case "stop_recording": {
+        if (!this.nextRecording) return null;
+        const state = clone(this.nextRecording);
+        const path = this.autoSavePath(state);
+        this.projects.set(path, clone(state));
+        if (!this.saved.has(path)) this.saved.set(path, false);
+        return { path, state };
+      }
       case "export_transcript":
         return null;
 
       // models and engines
       case "list_installed_model_names_command":
         return [...this.installedModels];
-      case "resolve_model_path_command":
-        return this.installedModels.includes(args.modelName) ? modelPath(args.modelName) : null;
       case "list_remote_models_command":
         return [];
       case "engine_status_command":
@@ -394,6 +421,11 @@ const NOW_S = Math.floor(new Date("2026-11-20T10:00:00").getTime() / 1000);
 
 export const PATH_A = recordingPath("2026-11-20 10.00 Alpha server - general");
 export const PATH_B = recordingPath("2026-11-20 11.00 Beta server - lounge");
+
+/** Texts for `segments`, in order, as a transcription returns them. */
+export function textsFor(segments: Segment[], texts: string[]): SegmentText[] {
+  return segments.map((s, i) => ({ start_ms: s.start_ms, end_ms: s.end_ms, text: texts[i] ?? "" }));
+}
 
 /** Three turns: Alice, Bob, Alice. Not transcribed. */
 export function recordingA(overrides: Partial<SessionState> = {}): SessionState {
