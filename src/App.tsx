@@ -56,6 +56,11 @@ function App() {
       await loadWorkspace((ref) => ref.kind === "person" || ref.kind === "search" || (ref.kind === "recording" && known.has(ref.path)));
       setReady(true);
     })();
+    // Write a pending layout change now, so it can't land after the window is gone (tests render
+    // the app again and again against fresh backends).
+    return () => {
+      saveWorkspace().catch(() => {});
+    };
   }, []);
 
   const showSidebar = ws.sidebarOpen && !ws.narrow;
