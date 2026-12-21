@@ -203,7 +203,7 @@ pub fn spawn(app: tauri::AppHandle) {
                     let (Some(info), Some(call)) = (info, call) else { continue };
                     match crate::begin_recording(app.clone(), "auto") {
                         Ok(transcribe_error) => {
-                            log::info!("[auto-record] Started in {}", info.channel_name.as_deref().unwrap_or("a call"));
+                            log::info!("[auto-record] Started in {}", info.channel_name.as_deref().filter(|n| !n.is_empty()).unwrap_or("a call"));
                             auto.started(&call.channel_id);
                             let _ = app.emit("recording-started", Started { channel_name: info.channel_name, transcribe_error });
                         }
