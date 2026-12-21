@@ -21,8 +21,8 @@ export function RecordingSettings() {
   return (
     <>
       <div className="form-group">
-        <label className="checkbox-label">
-          <input type="checkbox" checked={autoRecord} onChange={(e) => setAutoRecord(e.target.checked)} />
+        <label className="switch">
+          <input type="checkbox" role="switch" checked={autoRecord} onChange={(e) => setAutoRecord(e.target.checked)} />
           Record automatically
         </label>
         <span className="field-hint">
@@ -31,8 +31,8 @@ export function RecordingSettings() {
         </span>
       </div>
       <div className="form-group">
-        <label className="checkbox-label">
-          <input type="checkbox" checked={transcribeWhileRecording} onChange={(e) => setAutoTranscribe(e.target.checked)} />
+        <label className="switch">
+          <input type="checkbox" role="switch" checked={transcribeWhileRecording} onChange={(e) => setAutoTranscribe(e.target.checked)} />
           Transcribe while recording
         </label>
         <span className="field-hint">
@@ -41,9 +41,10 @@ export function RecordingSettings() {
         </span>
       </div>
       <div className="form-group">
-        <label className="checkbox-label">
+        <label className="switch">
           <input
             type="checkbox"
+            role="switch"
             checked={startAtLogin}
             onChange={async (e) => {
               const on = e.target.checked;

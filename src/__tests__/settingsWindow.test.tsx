@@ -49,9 +49,9 @@ describe("settings window", () => {
   it("a change made in the main window reaches the settings window", async () => {
     const backend = defaultBackend();
     await renderSettingsWindow();
-    expect(screen.getByRole("checkbox", { name: "Record automatically" })).not.toBeChecked();
+    expect(screen.getByRole("switch", { name: "Record automatically" })).not.toBeChecked();
     await act(async () => backend.setFromOtherWindow("auto_record", true));
-    expect(screen.getByRole("checkbox", { name: "Record automatically" })).toBeChecked();
+    expect(screen.getByRole("switch", { name: "Record automatically" })).toBeChecked();
   });
 
   it("typing quickly keeps every character", async () => {
