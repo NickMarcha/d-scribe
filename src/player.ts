@@ -26,7 +26,15 @@ export interface PlayerState {
   mode: PlaybackMode;
   remoteVolume: number;
   localVolume: number;
+  /** Overall volume, times each track's own. */
+  volume: number;
+  muted: boolean;
+  /** Playback speed, 1 = as recorded. */
+  rate: number;
 }
+
+/** The speeds offered, slowest first. */
+export const RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 
 const player = createStore<PlayerState>({
   path: null,
@@ -38,6 +46,9 @@ const player = createStore<PlayerState>({
   mode: "both",
   remoteVolume: 1,
   localVolume: 1,
+  volume: 1,
+  muted: false,
+  rate: 1,
 });
 export const usePlayer = player.use;
 
@@ -72,16 +83,41 @@ function setSource(a: HTMLAudioElement, path: string | null) {
   else a.removeAttribute("src");
 }
 
-let modeLoaded = false;
+let settingsLoaded = false;
+
+/** Reads the kept mode, speed and volume once. */
+function loadSettings() {
+  if (settingsLoaded) return;
+  settingsLoaded = true;
+  getSetting<string>("playback_mode").then((m) => {
+    if (m === "remote" || m === "local" || m === "both") player.set((s) => ({ ...s, mode: m }));
+  });
+  getSetting<number>("playback_rate").then((r) => {
+    if (typeof r === "number" && RATES.includes(r)) player.set((s) => ({ ...s, rate: r }));
+    applyLevels();
+  });
+  getSetting<number>("playback_volume").then((v) => {
+    if (typeof v === "number" && v >= 0 && v <= 1) player.set((s) => ({ ...s, volume: v }));
+    applyLevels();
+  });
+}
+
+/** Puts the current volumes and speed on both tracks. */
+function applyLevels() {
+  if (!elements) return;
+  const s = player.get();
+  const overall = s.muted ? 0 : s.volume;
+  elements.remote.volume = s.remoteVolume * overall;
+  elements.local.volume = s.localVolume * overall;
+  for (const a of [elements.remote, elements.local]) {
+    a.playbackRate = s.rate;
+    a.preservesPitch = true;
+  }
+}
 
 /** Loads a recording's audio (so the slider knows its length). Stops another one playing. */
 export function load(path: string, files: Files) {
-  if (!modeLoaded) {
-    modeLoaded = true;
-    getSetting<string>("playback_mode").then((m) => {
-      if (m === "remote" || m === "local" || m === "both") player.set((s) => ({ ...s, mode: m }));
-    });
-  }
+  loadSettings();
   const s = player.get();
   if (s.path === path) return;
   pause();
@@ -104,16 +140,16 @@ export function unload(path: string) {
 export function play() {
   const s = player.get();
   const { remote, local } = audio();
-  const tracks: [HTMLAudioElement, string | null, number][] =
+  const tracks: [HTMLAudioElement, string | null][] =
     s.mode === "both"
-      ? [[remote, s.files.loopback, s.remoteVolume], [local, s.files.microphone, s.localVolume]]
+      ? [[remote, s.files.loopback], [local, s.files.microphone]]
       : s.mode === "remote"
-        ? [[remote, s.files.loopback, s.remoteVolume]]
-        : [[local, s.files.microphone, s.localVolume]];
+        ? [[remote, s.files.loopback]]
+        : [[local, s.files.microphone]];
   const playable = tracks.filter(([, path]) => path);
   if (playable.length === 0) return;
-  for (const [a, , volume] of playable) {
-    a.volume = volume;
+  applyLevels();
+  for (const [a] of playable) {
     a.play()?.catch(() => player.set((st) => ({ ...st, playing: false })));
   }
   player.set({ ...player.get(), playing: true, touched: true });
@@ -135,6 +171,14 @@ export function seek(seconds: number) {
   player.set({ ...player.get(), time: seconds, touched: true });
 }
 
+/** Moves `delta` seconds back (negative) or ahead, within the recording. */
+export function skip(delta: number) {
+  const s = player.get();
+  if (!s.path) return;
+  const end = s.duration || Infinity;
+  seek(Math.max(0, Math.min(end, s.time + delta)));
+}
+
 export function setMode(mode: PlaybackMode) {
   const s = player.get();
   if (mode === s.mode) return;
@@ -147,10 +191,32 @@ export function setMode(mode: PlaybackMode) {
 
 export function setVolume(track: "remote" | "local", volume: number) {
   player.set((s) => (track === "remote" ? { ...s, remoteVolume: volume } : { ...s, localVolume: volume }));
-  const s = player.get();
-  if (!s.playing || !elements) return;
-  if (track === "remote" && s.mode !== "local") elements.remote.volume = volume;
-  if (track === "local" && s.mode !== "remote") elements.local.volume = volume;
+  applyLevels();
+}
+
+/** The overall volume, 0 to 1. Moving it also unmutes. */
+export function setMasterVolume(volume: number) {
+  player.set((s) => ({ ...s, volume, muted: false }));
+  applyLevels();
+  setSetting("playback_volume", volume).catch(() => {});
+}
+
+export function toggleMute() {
+  player.set((s) => ({ ...s, muted: !s.muted }));
+  applyLevels();
+}
+
+export function setRate(rate: number) {
+  player.set((s) => ({ ...s, rate }));
+  applyLevels();
+  setSetting("playback_rate", rate).catch(() => {});
+}
+
+/** One step faster (1) or slower (-1) in `RATES`. */
+export function stepRate(direction: 1 | -1) {
+  const i = RATES.indexOf(player.get().rate);
+  const next = RATES[Math.max(0, Math.min(RATES.length - 1, (i < 0 ? RATES.indexOf(1) : i) + direction))];
+  setRate(next);
 }
 
 export const isPlaying = () => player.get().playing;

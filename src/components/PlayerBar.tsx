@@ -8,24 +8,9 @@ import * as player from "../player";
 export function PlayerBar() {
   const p = player.usePlayer();
   const doc = useDoc(p.path);
-  const hasAudio = !!(p.files.loopback || p.files.microphone);
   return (
     <div className="player-bar">
-      <PlaybackBar
-        isPlaying={p.playing}
-        onPlay={player.play}
-        onPause={player.pause}
-        onSeekTime={player.seek}
-        playbackMode={p.mode}
-        setPlaybackModeAndPlay={player.setMode}
-        remoteVolume={p.remoteVolume}
-        setRemoteVolume={(v) => player.setVolume("remote", v)}
-        localVolume={p.localVolume}
-        setLocalVolume={(v) => player.setVolume("local", v)}
-        currentTime={p.time}
-        duration={p.duration}
-        hasAudio={hasAudio}
-      />
+      <PlaybackBar />
       {p.path && doc && (
         <button
           type="button"

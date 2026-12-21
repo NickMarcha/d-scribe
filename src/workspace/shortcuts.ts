@@ -38,6 +38,13 @@ export function useShortcuts() {
         const p = player.playerState();
         if (p.path) return run(() => (p.playing ? player.pause() : player.play()));
       }
+      // With a recording loaded: arrows skip, Shift+< and Shift+> change speed.
+      if (!ctrl && !e.altKey && !editing(e.target) && player.playerState().path) {
+        if (e.key === "ArrowLeft") return run(() => player.skip(-5));
+        if (e.key === "ArrowRight") return run(() => player.skip(5));
+        if (e.key === "<") return run(() => player.stepRate(-1));
+        if (e.key === ">") return run(() => player.stepRate(1));
+      }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -49,4 +56,11 @@ function typing(target: EventTarget | null) {
   const el = target as HTMLElement | null;
   if (!el) return false;
   return el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(el.tagName) || el.getAttribute("role") === "tab";
+}
+
+/** Arrow keys in a field, a list or a tab bar are that element's own; on a button they aren't. */
+function editing(target: EventTarget | null) {
+  const el = target as HTMLElement | null;
+  if (!el) return false;
+  return el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) || el.getAttribute("role") === "tab";
 }
