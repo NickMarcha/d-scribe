@@ -24,6 +24,8 @@ describe("transcribe while recording", () => {
     await waitFor(() => expect(backend.callsTo("set_live_transcription")).toHaveLength(1));
     expect(backend.callsTo("set_live_transcription")[0].args).toMatchObject({ on: true, modelId: "base.en", languageCode: "en" });
     expect(screen.getByRole("switch", SWITCH)).toBeChecked();
+    // It says the text is rough and can be redone with the regular model.
+    expect(screen.getByText(/comes from base.en, a smaller and faster model/)).toHaveTextContent("medium.en");
 
     await act(async () => {
       backend.emit("recording-segment", { start_ms: 0, end_ms: 3000, user_id: "u5", speaker_name: "Erin" });

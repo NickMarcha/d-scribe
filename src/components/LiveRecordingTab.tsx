@@ -3,6 +3,7 @@ import { LiveTurns } from "./LiveTurns";
 import { Blocked } from "./Blocked";
 import type { Blocker } from "../blockers";
 import { setLive, stopRecording, textKey, useRecorder, type LiveState } from "../recorder";
+import { liveModelOf, type LanguageSlot } from "../types";
 import "./Session.css";
 
 /** The recording in progress: Stop, the Transcribe while recording switch and each turn so far. */
@@ -35,6 +36,7 @@ export function LiveRecordingTab() {
           </div>
         </div>
         <p className="field-hint">{liveHint(rec.live)}</p>
+        {rec.live.on && rec.slot && <p className="field-hint">{qualityHint(rec.slot)}</p>}
         {blocker && <Blocked blocker={blocker} onClose={() => setBlocker(null)} />}
       </div>
       <div className="tab-scroll">
@@ -42,6 +44,14 @@ export function LiveRecordingTab() {
       </div>
     </div>
   );
+}
+
+/** Why the text here can be rougher than after a full transcription, and what to do about it. */
+function qualityHint(slot: LanguageSlot) {
+  const live = liveModelOf(slot);
+  if (live === slot.regularModel)
+    return "This text is a first pass to follow along. You can transcribe the recording again after you stop.";
+  return `This text comes from ${live}, a smaller and faster model that makes more mistakes. After you stop, transcribe the recording again to get a better transcript with ${slot.regularModel}.`;
 }
 
 /** What transcription is doing while recording, in one line. */

@@ -216,8 +216,9 @@
   display: none;
 }
 
-/* Why a control can't run, with the way to fix it. */
-.blocked {
+/* Why a control can't run, with the way to fix it; .notice is the same box for plain information. */
+.blocked,
+.notice {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -229,6 +230,10 @@
   border-radius: var(--radius);
   background: var(--surface);
   font-size: 13px;
+}
+
+.notice {
+  border-left-color: var(--accent);
 }
 
 .blocked-error {

@@ -44,6 +44,9 @@ pub struct SessionState {
     /// Results of AI prompts run on this transcript, oldest first.
     #[serde(default)]
     pub ai_outputs: Vec<AiOutput>,
+    /// The model that transcribed it while recording, until it's transcribed again in full.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_model: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -300,6 +303,7 @@ pub fn stop_session(audio_paths: SessionAudioPaths) -> Option<SessionState> {
             title: None,
             audio_paths,
             ai_outputs: Vec::new(),
+            live_model: None,
         })
     } else {
         None

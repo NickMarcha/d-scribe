@@ -35,6 +35,8 @@ export interface SessionState {
   transcript_texts: string[];
   audio_paths: { loopback: string | null; microphone: string | null };
   ai_outputs?: AiOutput[];
+  /** The model that transcribed it while recording, until it's transcribed again in full. */
+  live_model?: string | null;
 }
 
 /** Text for the segment with this start and end time. */

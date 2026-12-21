@@ -381,6 +381,9 @@ fn stop_and_save(app: &tauri::AppHandle) -> Result<Option<StoppedRecording>, Str
     } else {
         Vec::new()
     };
+    if live.was_on || !live.texts.is_empty() {
+        state.live_model = live.model;
+    }
     let path = auto_save_project(&state)?;
     Ok(Some(StoppedRecording { path, state, untranscribed }))
 }

@@ -3,7 +3,7 @@ import { createStore } from "./store";
 import { getSetting } from "./settingsStore";
 import { bytesProgress, runTask } from "./tasks";
 import { refreshEngineStatus } from "./installed";
-import { flushDoc } from "./recordings/docs";
+import { change, flushDoc } from "./recordings/docs";
 import type { LanguageSlot, SegmentText } from "./types";
 
 type Key = { start_ms: number; end_ms: number };
@@ -59,7 +59,7 @@ export async function transcribe(
     const main = await modelLabel(modelId);
     const models = englishModelId && englishModelId !== modelId ? `${main}, ${await modelLabel(englishModelId)} for English` : main;
     const remote = main !== modelId;
-    return await runTask(
+    const texts = await runTask(
       "transcribe",
       opts.only ? `Finishing the transcript with ${models}` : remote ? `Starting ${models}` : `Loading ${models}`,
       [
@@ -74,6 +74,9 @@ export async function transcribe(
       ],
       () => invoke<SegmentText[]>("transcribe_recording", args),
     );
+    // A full run replaces what the smaller model wrote while recording.
+    if (!opts.only) await change(path, (s) => (s.live_model ? { ...s, live_model: null } : s));
+    return texts;
   } finally {
     running.set(null);
     // The first transcription downloads the CPU engine.

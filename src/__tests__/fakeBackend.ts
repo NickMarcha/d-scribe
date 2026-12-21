@@ -36,6 +36,7 @@ export interface SessionState {
   live_transcript_texts?: string[];
   audio_paths: { loopback: string | null; microphone: string | null };
   ai_outputs?: { prompt_name: string; output: string; created_at: number }[];
+  live_model?: string | null;
 }
 
 export interface SegmentText {

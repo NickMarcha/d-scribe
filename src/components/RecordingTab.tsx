@@ -258,6 +258,19 @@ function OpenRecording({ path, state, canUndo, canRedo }: { path: string; state:
           </div>
         </div>
         {blocker && <Blocked blocker={blocker} onClose={() => setBlocker(null)} />}
+        {state.live_model && selected && state.live_model !== selected.regularModel && !transcribingThis && (
+          <div className="notice" role="note">
+            <span>
+              Transcribed while recording with {state.live_model}, a smaller model that makes more mistakes.
+              Transcribe again for a better transcript with {selected.regularModel}.
+            </span>
+            <div className="blocked-actions">
+              <button type="button" onClick={transcribeAll} disabled={busyTranscribing}>
+                Transcribe again
+              </button>
+            </div>
+          </div>
+        )}
       </div>
       <Transcript
         data={transcriptData(state)}

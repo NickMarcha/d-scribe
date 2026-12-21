@@ -70,6 +70,22 @@ describe("transcription", () => {
     expect(backend.project(PATH_A)?.segments).toEqual(recordingA().segments);
   });
 
+  it("a recording transcribed while recording suggests a full transcription, until it has one", async () => {
+    backend = defaultBackend({ projects: { [PATH_A]: recordingA({ live_model: "base.en" }) } });
+    const user = await renderApp();
+    await openRecording(user, /Alpha server/);
+    expect(screen.getByText(/Transcribed while recording with base.en/)).toHaveTextContent("medium.en");
+
+    await user.click(screen.getByRole("button", { name: "Transcribe again" }));
+    const call = (await backend.nextCall("transcribe_recording")) as TranscribeCall;
+    expect(call.args.only).toBeNull();
+    await finishTranscription(call, NEW_TEXTS);
+    await settle();
+
+    await waitFor(() => expect(backend.project(PATH_A)?.live_model ?? null).toBeNull());
+    expect(screen.queryByText(/Transcribed while recording/)).toBeNull();
+  });
+
   it("transcription result isn't lost when you leave the recording", async () => {
     const { backend, user, call } = await startTranscribingA();
 
