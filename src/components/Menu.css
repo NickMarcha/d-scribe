@@ -24,6 +24,11 @@
   left: 0;
 }
 
+.menu-panel--up {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+
 /* Plain rows for actions. */
 .menu-panel > button {
   justify-content: flex-start;

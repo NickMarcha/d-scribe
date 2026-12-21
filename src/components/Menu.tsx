@@ -7,6 +7,7 @@ export function Menu({
   title,
   ariaLabel,
   align = "right",
+  up = false,
   active = false,
   children,
 }: {
@@ -15,6 +16,8 @@ export function Menu({
   /** Accessible name, when the label alone doesn't say what the menu is for. */
   ariaLabel?: string;
   align?: "left" | "right";
+  /** Open above the button, for menus at the bottom of the window. */
+  up?: boolean;
   /** Show the button as on while closed too (a filter is set). */
   active?: boolean;
   /** Content of the panel. Call `close` after an action to hide it. */
@@ -42,7 +45,7 @@ export function Menu({
       <button type="button" className={open || active ? "active" : ""} onClick={() => setOpen(!open)} title={title} aria-label={ariaLabel} aria-expanded={open}>
         {label}
       </button>
-      {open && <div className={`menu-panel menu-panel--${align}`}>{children(() => setOpen(false))}</div>}
+      {open && <div className={`menu-panel menu-panel--${align}${up ? " menu-panel--up" : ""}`}>{children(() => setOpen(false))}</div>}
     </div>
   );
 }

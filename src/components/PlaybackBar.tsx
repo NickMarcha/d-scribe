@@ -93,7 +93,7 @@ export function PlaybackBar() {
           aria-label="Volume"
         />
       </div>
-      <Menu label="Audio" title="Choose who you hear and set the volume of each track">
+      <Menu label="Audio" up title="Choose who you hear and set the volume of each track">
         {() => (
           <>
             <label className="menu-field">
