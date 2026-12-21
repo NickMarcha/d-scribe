@@ -157,9 +157,10 @@ fn exit_app(app: tauri::AppHandle) {
     app.exit(0);
 }
 
-/// Shows the settings window at `section`, making it if it isn't open.
+/// Shows the settings window at `section`, making it if it isn't open. Async on purpose: on
+/// Windows, making a window inside a synchronous command freezes it (it stays white).
 #[tauri::command]
-fn open_settings_window(app: tauri::AppHandle, section: Option<String>) -> Result<(), String> {
+async fn open_settings_window(app: tauri::AppHandle, section: Option<String>) -> Result<(), String> {
     tray::open_settings_window(&app, section).map_err(|e| e.to_string())
 }
 
