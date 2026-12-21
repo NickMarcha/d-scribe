@@ -27,6 +27,7 @@ import { closeDoc, flushAll, listenForBackendChanges, setSaveErrorHandler } from
 import { refreshRecordings } from "./recordings/list";
 import { hostJobs, listenForInstalledChanges } from "./installed";
 import { listenForPeople } from "./people";
+import { listenForImages } from "./images";
 import { setStatus, useStatus } from "./status";
 import * as player from "./player";
 import "./App.css";
@@ -173,6 +174,7 @@ function useAppEvents() {
     const offInstalled = listenForInstalledChanges();
     // A new name changes the recordings list too (its names come from the backend).
     const offPeople = listenForPeople(refreshRecordings);
+    const offImages = listenForImages();
 
     return () => {
       unlisten.forEach((u) => u.then((fn) => fn()));
@@ -181,6 +183,7 @@ function useAppEvents() {
       offJobs();
       offInstalled();
       offPeople();
+      offImages();
     };
   }, []);
 }

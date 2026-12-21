@@ -5,6 +5,7 @@ import { openTab } from "../workspace/store";
 import { placeLabel } from "./RecordingsOverview";
 import { formatMs } from "./transcriptOps";
 import { setStatus } from "../status";
+import { Avatar } from "./Avatar";
 import "./Session.css";
 import "./People.css";
 
@@ -38,6 +39,7 @@ export function PersonTab({ userId }: { userId: string }) {
     <div className="tab-page">
       <div className="session-head">
         <div className="session-head-row">
+          <Avatar userId={userId} name={name} hash={person?.avatar ?? null} size={32} />
           <h2 className="session-title">{name}</h2>
         </div>
       </div>

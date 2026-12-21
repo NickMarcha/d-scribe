@@ -378,6 +378,9 @@ export class FakeBackend {
       case "export_transcript":
         return null;
 
+      case "plugin:path|resolve_directory":
+        return "C:\\fake\\d-scribe";
+
       // people
       case "list_people":
         return clone(this.people);

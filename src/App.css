@@ -11,6 +11,16 @@
   --text: #1c1917;
   --text-muted: #57534e;
   --accent: #0f766e;
+  /* People: initials on one of eight colours, picked by user id (`images.ts` colorOf). White text passes 4.5:1 on each. */
+  --speaker-text: #fff;
+  --speaker-1: #a16207;
+  --speaker-2: #0f766e;
+  --speaker-3: #4d7c0f;
+  --speaker-4: #1d4ed8;
+  --speaker-5: #7e22ce;
+  --speaker-6: #be123c;
+  --speaker-7: #0e7490;
+  --speaker-8: #57534e;
   --accent-hover: #115e59;
   --accent-fg: #ffffff;
   --accent-text: #0f766e;
@@ -215,6 +225,13 @@ button.active:hover:not(:disabled) {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
 }
 
 .app-toolbar {

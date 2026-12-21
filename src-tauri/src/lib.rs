@@ -5,6 +5,7 @@ mod export;
 mod live;
 mod paths;
 mod people;
+mod images;
 mod project;
 mod session;
 mod transcription;
@@ -171,6 +172,10 @@ fn start_recording(
         get_channel_info().ok_or("Not connected to Discord. Connect in Settings first.")?;
     let user_labels: std::collections::HashMap<String, String> = channel_info.user_labels.clone();
     people::seen(&app, &channel_info.participants, channel_info.guild_id.as_deref(), channel_info.self_user_id.as_deref());
+    images::fetch_avatars(&app, &channel_info.participants);
+    if let (Some(gid), Some(icon)) = (&channel_info.guild_id, &channel_info.guild_icon_url) {
+        images::fetch_guild(&app, gid, icon);
+    }
     let self_user_id = channel_info.self_user_id.clone();
     let dir = project::create_recording_dir(
         &app,
@@ -243,6 +248,10 @@ fn spawn_segment_tick(app: tauri::AppHandle) {
             if let Some(info) = get_channel_info() {
                 let joined = session::merge_participants(&info.channel_id, &info.participants, &info.user_labels);
                 people::seen(&app, &joined, info.guild_id.as_deref(), info.self_user_id.as_deref());
+                images::fetch_avatars(&app, &joined);
+                if let (Some(gid), Some(icon)) = (&info.guild_id, &info.guild_icon_url) {
+                    images::fetch_guild(&app, gid, icon);
+                }
             }
             let segments = finished_segments();
             for seg in segments.iter().skip(sent) {

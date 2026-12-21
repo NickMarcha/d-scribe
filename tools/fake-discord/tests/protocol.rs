@@ -80,7 +80,7 @@ fn channel() -> Channel {
         name: Some("General".into()),
         guild_id: Some("300".into()),
         kind: 2,
-        members: vec![Member { id: "201".into(), username: "alice".into(), nick: Some("Alice".into()) }],
+        members: vec![Member { id: "201".into(), username: "alice".into(), nick: Some("Alice".into()), avatar: None }],
     }
 }
 
@@ -212,4 +212,36 @@ fn example_scenarios_parse() {
         n += 1;
     }
     assert!(n >= 3);
+}
+
+/// Profile pictures and server icons: voice states carry avatar hashes, GET_GUILD points at an
+/// icon on the HTTP server, and the server answers any avatar or icon with a PNG.
+#[tokio::test]
+async fn pictures_are_served_like_discords_cdn() {
+    let mut scenario = Scenario::default();
+    scenario.guilds.insert("300".into(), "Fake server".into());
+    let fake = FakeDiscord::new(scenario);
+    let http = fake.serve_http("127.0.0.1:0").unwrap();
+    let (mut c, _) = Client::connect(&fake).await;
+    login(&fake, &mut c).await;
+    let mut ch = channel();
+    ch.members[0].avatar = Some("a1".into());
+    fake.apply(Action::Join { channel: ch });
+
+    let data = c.request("GET_SELECTED_VOICE_CHANNEL", json!({}), None).await["data"].clone();
+    assert_eq!(data["voice_states"][1]["user"]["avatar"], "a1");
+    let icon = c.request("GET_GUILD", json!({ "guild_id": "300" }), None).await["data"]["icon_url"].clone();
+    assert_eq!(icon, format!("http://{http}/icons/300/icon.webp"));
+
+    let get = |path: &str| {
+        use std::io::{Read, Write};
+        let mut s = std::net::TcpStream::connect(&http).unwrap();
+        write!(s, "GET {path} HTTP/1.0\r\nHost: x\r\n\r\n").unwrap();
+        let mut out = Vec::new();
+        s.read_to_end(&mut out).unwrap();
+        out
+    };
+    assert!(get("/avatars/201/a1.png?size=64").ends_with(PICTURE));
+    assert!(get("/icons/300/icon.png?size=64").ends_with(PICTURE));
+    assert!(fake.commands().contains(&"GET /avatars/201/a1.png".to_string()));
 }

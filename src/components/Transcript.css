@@ -117,13 +117,21 @@
 
 .reader-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   margin-bottom: 4px;
 }
 
+/* Picture, then the name. */
 .reader-speaker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
   font-weight: 600;
+}
+
+.reader-speaker-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

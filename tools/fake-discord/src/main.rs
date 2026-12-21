@@ -163,7 +163,7 @@ fn test_channel() -> Channel {
         name: Some("General".into()),
         guild_id: None,
         kind: 3,
-        members: vec![Member { id: "201".into(), username: "alice".into(), nick: Some("Alice".into()) }],
+        members: vec![Member { id: "201".into(), username: "alice".into(), nick: Some("Alice".into()), avatar: Some("a1".into()) }],
     }
 }
 
@@ -179,7 +179,7 @@ async fn console(fake: Arc<FakeDiscord>) {
             ["join"] => fake.apply(Action::Join { channel: fake.scenario_channel().unwrap_or_else(test_channel) }),
             ["leave"] => fake.apply(Action::Leave),
             ["add", id, name @ ..] if !name.is_empty() => fake.apply(Action::AddMember {
-                member: Member { id: id.to_string(), username: name.join(" "), nick: None },
+                member: Member { id: id.to_string(), username: name.join(" "), nick: None, avatar: None },
             }),
             ["remove", id] => fake.apply(Action::RemoveMember { id: id.to_string() }),
             ["speak", id] => fake.apply(Action::Speak { user: id.to_string(), seconds: None, wav: None }),

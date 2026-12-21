@@ -3,7 +3,8 @@
 //!
 //! - `DSCRIBE_DISCORD_IPC`: the pipe (Windows) or socket (Linux, macOS) to connect to instead
 //!   of `discord-ipc-N`.
-//! - `DSCRIBE_DISCORD_API`: replaces `https://discord.com/api` for the token exchange and REST.
+//! - `DSCRIBE_DISCORD_API`: replaces `https://discord.com/api` for the token exchange and REST,
+//!   and `https://cdn.discordapp.com` for profile pictures (the fake serves both).
 //!
 //! While either is set, the Discord login is kept in `discord_tokens.fake.json`, so a fake
 //! login never replaces the real one.
@@ -24,6 +25,11 @@ pub fn ipc_path() -> Option<String> {
 /// Base URL of the Discord API, without a trailing slash.
 pub fn api_base() -> String {
     var(API_VAR).map(|v| v.trim_end_matches('/').to_string()).unwrap_or_else(|| DISCORD_API.into())
+}
+
+/// Base URL of Discord's CDN (profile pictures), without a trailing slash.
+pub fn cdn_base() -> String {
+    var(API_VAR).map(|v| v.trim_end_matches('/').to_string()).unwrap_or_else(|| "https://cdn.discordapp.com".into())
 }
 
 /// True when talking to the fake.

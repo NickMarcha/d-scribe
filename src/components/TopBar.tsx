@@ -25,12 +25,13 @@ export function TopBar({ updater }: { updater: Updater }) {
     <header className="app-toolbar" data-tauri-drag-region>
       <button
         type="button"
-        className={sidebarShown ? "active" : ""}
+        className={`icon-button${sidebarShown ? " active" : ""}`}
         onClick={toggleSidebar}
         aria-pressed={sidebarShown}
-        title="Show or hide the recordings list (Ctrl+B)"
+        aria-label="Sidebar"
+        title={`${sidebarShown ? "Hide" : "Show"} the sidebar (Ctrl+B)`}
       >
-        Recordings
+        <PanelIcon side="left" />
       </button>
       <span className="app-name" data-tauri-drag-region>
         d-scribe
@@ -51,12 +52,13 @@ export function TopBar({ updater }: { updater: Updater }) {
         </button>
         <button
           type="button"
-          className={panelShown ? "active" : ""}
+          className={`icon-button${panelShown ? " active" : ""}`}
           onClick={togglePanel}
           aria-pressed={panelShown}
-          title="Show or hide stats and AI (Ctrl+Alt+B)"
+          aria-label="Details"
+          title={`${panelShown ? "Hide" : "Show"} speakers, stats and AI (Ctrl+Alt+B)`}
         >
-          Details
+          <PanelIcon side="right" />
         </button>
         <WindowButtons />
       </div>
@@ -154,5 +156,16 @@ function DiscordStatus() {
         </div>
       )}
     </div>
+  );
+}
+
+/** A window outline with one column filled: the sidebar (left) or the details panel (right). */
+function PanelIcon({ side }: { side: "left" | "right" }) {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.25">
+      <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" />
+      <path d={side === "left" ? "M6 2.5v11" : "M10 2.5v11"} />
+      <rect x={side === "left" ? 1.5 : 10} y="2.5" width="4.5" height="11" fill="currentColor" fillOpacity="0.25" stroke="none" />
+    </svg>
   );
 }

@@ -86,6 +86,8 @@ struct World {
     access_tokens: HashSet<String>,
     used_refresh_tokens: HashSet<String>,
     issued: u64,
+    /// `http://host:port` of the HTTP server once it runs; server icons point there.
+    http_base: Option<String>,
 }
 
 /// The fake Discord app. Share it with `Arc`; every connection and the HTTP server see the
@@ -118,6 +120,7 @@ impl FakeDiscord {
                 access_tokens: HashSet::new(),
                 used_refresh_tokens: HashSet::new(),
                 issued: 0,
+                http_base: None,
             }),
             events: broadcast::channel(256).0,
             commands: Mutex::new(Vec::new()),
@@ -264,7 +267,7 @@ impl FakeDiscord {
 
     fn channel_json(&self, w: &World) -> Value {
         let Some(c) = &w.channel else { return Value::Null };
-        let you = Member { id: w.scenario.user.id.clone(), username: w.scenario.user.username.clone(), nick: None };
+        let you = Member { id: w.scenario.user.id.clone(), username: w.scenario.user.username.clone(), nick: None, avatar: None };
         let voice_states: Vec<Value> = std::iter::once(&you)
             .chain(c.members.iter())
             .map(|m| {
@@ -274,7 +277,7 @@ impl FakeDiscord {
                     "volume": 100,
                     "pan": { "left": 1.0, "right": 1.0 },
                     "voice_state": { "mute": false, "deaf": false, "self_mute": false, "self_deaf": false, "suppress": false },
-                    "user": { "id": m.id, "username": m.username, "discriminator": "0", "global_name": m.nick, "avatar": null, "bot": false },
+                    "user": { "id": m.id, "username": m.username, "discriminator": "0", "global_name": m.nick, "avatar": m.avatar, "bot": false },
                 })
             })
             .collect();
@@ -343,8 +346,12 @@ impl FakeDiscord {
             "GET_SELECTED_VOICE_CHANNEL" => Ok(self.channel_json(&self.world.lock().unwrap())),
             "GET_GUILD" => {
                 let id = args["guild_id"].as_str().unwrap_or("");
-                match self.world.lock().unwrap().scenario.guilds.get(id) {
-                    Some(name) => Ok(json!({ "id": id, "name": name, "icon_url": null, "members": [] })),
+                let w = self.world.lock().unwrap();
+                match w.scenario.guilds.get(id) {
+                    Some(name) => {
+                        let icon_url = w.http_base.as_ref().map(|b| format!("{b}/icons/{id}/icon.webp"));
+                        Ok(json!({ "id": id, "name": name, "icon_url": icon_url, "members": [] }))
+                    }
                     None => Err((ERR_INVALID_GUILD, format!("Invalid guild id: {}", id))),
                 }
             }
@@ -526,6 +533,7 @@ impl FakeDiscord {
     pub fn serve_http(self: &Arc<Self>, addr: &str) -> Result<String, String> {
         let server = tiny_http::Server::http(addr).map_err(|e| format!("Could not listen on {}: {}", addr, e))?;
         let bound = server.server_addr().to_ip().map(|a| a.to_string()).unwrap_or_else(|| addr.to_string());
+        self.world.lock().unwrap().http_base = Some(format!("http://{bound}"));
         let fake = self.clone();
         std::thread::spawn(move || {
             for mut request in server.incoming_requests() {
@@ -538,6 +546,16 @@ impl FakeDiscord {
                     .map(|h| h.value.as_str().to_string())
                     .unwrap_or_default();
                 let path = request.url().split('?').next().unwrap_or("").to_string();
+                // Profile pictures and server icons, like Discord's CDN: any hash gets a picture.
+                if request.method() == &tiny_http::Method::Get
+                    && (path.starts_with("/avatars/") || path.starts_with("/icons/"))
+                    && path.ends_with(".png")
+                {
+                    fake.commands.lock().unwrap().push(format!("GET {path}"));
+                    let header = tiny_http::Header::from_bytes("Content-Type", "image/png").unwrap();
+                    let _ = request.respond(tiny_http::Response::from_data(PICTURE.to_vec()).with_header(header));
+                    continue;
+                }
                 let (status, json) = match (request.method(), path.as_str()) {
                     (tiny_http::Method::Post, "/oauth2/token") => fake.token(&body),
                     (tiny_http::Method::Get, "/v10/users/@me/guilds") => fake.user_guilds(&auth),
@@ -566,6 +584,14 @@ impl Drop for AbortOnDrop {
         self.0.abort();
     }
 }
+
+/// A 1 x 1 PNG, served for every profile picture and server icon.
+pub const PICTURE: &[u8] = &[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01,
+    0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41,
+    0x54, 0x78, 0x9C, 0x63, 0xE0, 0x2F, 0xCB, 0xFB, 0x0F, 0x00, 0x03, 0x7E, 0x01, 0xF3, 0xA9, 0xDF, 0x61, 0x70, 0x00, 0x00,
+    0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+];
 
 fn label(m: &Member) -> &str {
     m.nick.as_deref().unwrap_or(&m.username)

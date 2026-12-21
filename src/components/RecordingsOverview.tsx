@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { GuildIcon } from "./Avatar";
 import { Menu } from "./Menu";
 import "./RecordingsOverview.css";
 
@@ -236,6 +237,7 @@ export function RecordingsOverview({ projects, retentionDays, maxGb, activePath,
                     }}
                   >
                     <span className="recording-place">
+                      <GuildIcon guildId={p.guild_id} />
                       {name}
                       {p.saved && <span className="recording-tag">Saved</span>}
                     </span>

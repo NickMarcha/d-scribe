@@ -40,7 +40,7 @@ A scenario is a JSON file. Everything is optional:
   "reject_tokens": false,
   "timeline": [
     { "at": 0, "do": "join", "channel": { "id": "301", "name": "General", "guild_id": "300", "type": 2,
-        "members": [{ "id": "201", "username": "alice", "nick": "Alice" }] } },
+        "members": [{ "id": "201", "username": "alice", "nick": "Alice", "avatar": "a1" }] } },
     { "at": 8, "do": "speak", "user": "201", "seconds": 3 },
     { "at": 12, "do": "speak", "user": "201", "wav": "clips/hello.wav" },
     { "at": 15, "do": "add_member", "member": { "id": "202", "username": "bob" } },
@@ -53,6 +53,7 @@ A scenario is a JSON file. Everything is optional:
 
 - `at` is seconds after d-scribe signs in. Leave a few seconds before the first `speak`: auto-record checks every 3 seconds.
 - Channel `type`: 1 = DM, 2 = server voice channel (the default), 3 = group DM. You're added to the members by yourself.
+- A member's `avatar` is a picture hash; the HTTP server answers every `/avatars/...png` and `/icons/...png` with a small PNG, and GET_GUILD points `icon_url` there, so d-scribe downloads pictures from the fake (it uses `DSCRIBE_DISCORD_API` as the CDN).
 - `close` closes every connection, like Discord quitting or restarting for an update.
 - `deny_authorize` cancels the sign-in popup; `reject_tokens` refuses the saved login (as when it expired or was revoked).
 
@@ -64,4 +65,4 @@ Type `help` while it runs: `status`, `join`, `leave`, `add ID NAME`, `remove ID`
 
 ## How close to Discord it is
 
-It answers what d-scribe uses: the IPC handshake and framing, READY, AUTHORIZE (with PKCE S256), AUTHENTICATE, GET_SELECTED_VOICE_CHANNEL, GET_GUILD, SUBSCRIBE and UNSUBSCRIBE for SPEAKING_START/STOP, PING, CLOSE, and the HTTP endpoints `POST /oauth2/token` and `GET /v10/users/@me/guilds`. It follows Discord's rules where d-scribe depends on them: commands need AUTHENTICATE first, codes work once and need the right verifier and `redirect_uri`, refresh tokens rotate, speaking events only reach connections subscribed to that channel. Responses carry the fields d-scribe reads plus the main others Discord sends. When Discord behaves differently from the fake, change the fake to match and add a test in `tests/protocol.rs`.
+It answers what d-scribe uses: the IPC handshake and framing, READY, AUTHORIZE (with PKCE S256), AUTHENTICATE, GET_SELECTED_VOICE_CHANNEL, GET_GUILD, SUBSCRIBE and UNSUBSCRIBE for SPEAKING_START/STOP, PING, CLOSE, and the HTTP endpoints `POST /oauth2/token`, `GET /v10/users/@me/guilds` and pictures (`/avatars/`, `/icons/`). It follows Discord's rules where d-scribe depends on them: commands need AUTHENTICATE first, codes work once and need the right verifier and `redirect_uri`, refresh tokens rotate, speaking events only reach connections subscribed to that channel. Responses carry the fields d-scribe reads plus the main others Discord sends. When Discord behaves differently from the fake, change the fake to match and add a test in `tests/protocol.rs`.

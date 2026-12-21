@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import cases from "../../tests/people_cases.json";
 import { resolveName, type People } from "../people";
 import { PATH_A, defaultBackend, recordingA } from "./fakeBackend";
+import { fireEvent } from "@testing-library/react";
 import { openRecording, renderApp, screen, settle, waitFor, within } from "./ui";
 
 const sidebar = () => screen.getByRole("complementary", { name: "Recordings" });
@@ -108,5 +109,44 @@ describe("export", () => {
     await waitFor(() => expect(backend.calls.some((c) => c.cmd === "export_transcript")).toBe(true));
     const call = backend.calls.find((c) => c.cmd === "export_transcript")!;
     expect(call.args).toMatchObject({ recording: PATH_A, path: "C:\\out\\a.srt", format: "srt" });
+  });
+});
+
+describe("pictures", () => {
+  const pictures = () => [...document.querySelectorAll<HTMLImageElement>(".transcript img.avatar")].map((i) => decodeURIComponent(i.src));
+
+  it("shows the picture someone had in that recording, and initials without one", async () => {
+    defaultBackend({
+      projects: {
+        [PATH_A]: recordingA({ participants: { u2: { username: "bob", global_name: "Bob", nick: null, avatar: "old1" } } }),
+      },
+      people: { u2: { username: "bob", global_name: "Bob", avatar: "new2" } },
+    });
+    const user = await renderApp();
+    await openRecording(user, /Alpha server/);
+    // Bob's picture from that day, not his current one; Alice (no picture) gets initials.
+    expect(pictures().some((src) => src.includes("cache/avatars/u2/old1.png"))).toBe(true);
+    expect(pictures().some((src) => src.includes("new2"))).toBe(false);
+    expect(screen.getAllByText("A").some((el) => el.classList.contains("avatar--initials"))).toBe(true);
+  });
+
+  it("a picture that isn't downloaded yet shows initials until the backend has it", async () => {
+    const backend = defaultBackend({
+      projects: { [PATH_A]: recordingA({ participants: { u2: { username: "bob", global_name: "Bob Kvam", avatar: "h1" } } }) },
+    });
+    const user = await renderApp();
+    await openRecording(user, /Alpha server/);
+    const img = document.querySelector<HTMLImageElement>(".transcript img.avatar")!;
+    fireEvent.error(img);
+    await waitFor(() => expect(screen.getAllByText("BK").some((el) => el.classList.contains("avatar--initials"))).toBe(true));
+    backend.emit("images-changed", null);
+    await waitFor(() => expect(document.querySelector(".transcript img.avatar")).not.toBeNull());
+  });
+
+  it("server recordings show the server's icon in the list", async () => {
+    defaultBackend();
+    await renderApp();
+    const icons = () => [...sidebar().querySelectorAll<HTMLImageElement>("img.guild-icon")].map((i) => decodeURIComponent(i.src));
+    await waitFor(() => expect(icons().some((src) => src.includes("cache/guilds/g1.png"))).toBe(true));
   });
 });

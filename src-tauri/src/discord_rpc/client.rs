@@ -574,6 +574,8 @@ mod connection {
         subscribed_channel_id: Option<String>,
         /// Guild id -> name. Only successful lookups are stored.
         guild_names: HashMap<String, String>,
+        /// Guild id -> icon URL, from GET_GUILD.
+        guild_icons: HashMap<String, String>,
         guild_fetch_in_flight: bool,
         guild_retry_after: Option<Instant>,
         guild_tx: mpsc::UnboundedSender<GuildFetchResult>,
@@ -590,6 +592,7 @@ mod connection {
                 current_channel: None,
                 subscribed_channel_id: None,
                 guild_names: HashMap::new(),
+                guild_icons: HashMap::new(),
                 guild_fetch_in_flight: false,
                 guild_retry_after: None,
                 guild_tx,
@@ -623,6 +626,7 @@ mod connection {
             let guild_name = guild_id
                 .as_ref()
                 .and_then(|gid| self.guild_names.get(gid).cloned());
+            let guild_icon_url = guild_id.as_ref().and_then(|gid| self.guild_icons.get(gid).cloned());
             set_channel_info(ChannelInfo {
                 channel_id: channel_id.to_string(),
                 channel_name: str_field(channel, "name").map(String::from),
@@ -632,6 +636,7 @@ mod connection {
                 self_user_id: self.self_user_id.clone(),
                 user_labels: user_labels(channel, self.self_user_id.as_deref()),
                 participants: participants(channel),
+                guild_icon_url,
             });
         }
 
@@ -662,6 +667,9 @@ mod connection {
                     Ok(d) => match str_field(&d, "name") {
                         Some(name) => {
                             self.guild_names.insert(guild_id.to_string(), name.to_string());
+                            if let Some(icon) = str_field(&d, "icon_url") {
+                                self.guild_icons.insert(guild_id.to_string(), icon.to_string());
+                            }
                         }
                         None => self.guild_retry_after = Some(Instant::now() + GUILD_RETRY_DELAY),
                     },
@@ -921,8 +929,8 @@ mod tests {
                 guild_id: Some("300".into()),
                 kind: 2,
                 members: vec![
-                    Member { id: "201".into(), username: "alice".into(), nick: Some("Alice".into()) },
-                    Member { id: "202".into(), username: "bob".into(), nick: None },
+                    Member { id: "201".into(), username: "alice".into(), nick: Some("Alice".into()), avatar: Some("a1b2".into()) },
+                    Member { id: "202".into(), username: "bob".into(), nick: None, avatar: None },
                 ],
             },
         });
@@ -935,6 +943,7 @@ mod tests {
         assert_eq!(info.channel_id, "301");
         assert_eq!(info.channel_name.as_deref(), Some("General"));
         assert_eq!(info.guild_name.as_deref(), Some("Fake server"));
+        assert_eq!(info.guild_icon_url, Some(format!("{}/icons/300/icon.webp", std::env::var("DSCRIBE_DISCORD_API").unwrap())));
         assert_eq!(info.channel_type, Some(2));
         assert_eq!(info.self_user_id.as_deref(), Some("100"));
         assert_eq!(info.user_labels.len(), 3, "everyone in the call, including you");
@@ -943,6 +952,7 @@ mod tests {
         let alice = &info.participants["201"];
         assert_eq!((alice.username.as_deref(), alice.global_name.as_deref()), (Some("alice"), Some("Alice")));
         assert_eq!(info.participants.len(), 3, "everyone in the call, including you");
+        assert_eq!(alice.avatar.as_deref(), Some("a1b2"));
 
         fake.apply(Action::Speak { user: "201".into(), seconds: Some(0.05), wav: None });
         assert!(matches!(next_event(&mut rx).await, SpeakingEvent::Start { ref user_id } if user_id == "201"));

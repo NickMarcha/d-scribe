@@ -5,8 +5,26 @@
   padding: 0;
 }
 
-/* One person or shared recording: a name and a short line under it. */
-.people-row,
+/* One person or shared recording: a name and a short line under it (a person has their picture to the left). */
+.people-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius);
+  text-align: left;
+}
+
+.people-row-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
 .person-recordings button {
   width: 100%;
   display: flex;

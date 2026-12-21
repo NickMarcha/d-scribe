@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { discordName, personName, usePeople } from "../people";
 import { useRecordings } from "../recordings/list";
 import { openTab, useWorkspace, allTabs } from "../workspace/store";
+import { Avatar } from "./Avatar";
 import "./People.css";
 
 /** Everyone you have recorded, most recent first, with how many recordings you share. */
@@ -10,7 +11,9 @@ export function PeopleList() {
   const recordings = useRecordings();
   const ws = useWorkspace();
   const [query, setQuery] = useState("");
-  const activeRef = allTabs(ws.layout).find((t) => t.id === ws.activeTabId)?.ref;
+  const activeRef = allTabs(ws.layout).find(
+    (t) => t.id === ws.activeTabId,
+  )?.ref;
 
   const rows = useMemo(() => {
     const byId = new Map<string, { id: string; count: number; last: number }>();
@@ -22,19 +25,36 @@ export function PeopleList() {
         byId.set(id, row);
       }
     }
-    for (const [id, p] of Object.entries(all)) if (!byId.has(id)) byId.set(id, { id, count: 0, last: p.last_seen ?? 0 });
+    for (const [id, p] of Object.entries(all))
+      if (!byId.has(id)) byId.set(id, { id, count: 0, last: p.last_seen ?? 0 });
     return [...byId.values()]
-      .map((row) => ({ ...row, name: personName(row.id, recordings), discord: discordName(row.id) }))
+      .map((row) => ({
+        ...row,
+        name: personName(row.id, recordings),
+        discord: discordName(row.id),
+      }))
       .sort((a, b) => b.last - a.last || a.name.localeCompare(b.name));
   }, [all, recordings]);
 
   const q = query.trim().toLowerCase();
-  const shown = q ? rows.filter((r) => [r.name, r.discord, all[r.id]?.username].some((v) => v?.toLowerCase().includes(q))) : rows;
+  const shown = q
+    ? rows.filter((r) =>
+        [r.name, r.discord, all[r.id]?.username].some((v) =>
+          v?.toLowerCase().includes(q),
+        ),
+      )
+    : rows;
 
   return (
     <div className="people-list">
       <div className="recordings-search">
-        <input type="search" placeholder="Search people" aria-label="Search people" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <input
+          type="search"
+          placeholder="Search people"
+          aria-label="Search people"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
       </div>
       {rows.length === 0 ? (
         <p className="recordings-empty">People you record show up here.</p>
@@ -49,11 +69,22 @@ export function PeopleList() {
                 className={`people-row${activeRef?.kind === "person" && activeRef.userId === r.id ? " active" : ""}`}
                 onClick={() => openTab({ kind: "person", userId: r.id })}
               >
-                <span className="people-row-name">{r.name}</span>
-                <span className="people-row-meta">
-                  {[r.discord && r.discord !== r.name ? r.discord : null, `${r.count} ${r.count === 1 ? "recording" : "recordings"}`]
-                    .filter(Boolean)
-                    .join(" · ")}
+                <Avatar
+                  userId={r.id}
+                  name={r.name}
+                  hash={all[r.id]?.avatar ?? null}
+                  size={32}
+                />
+                <span className="people-row-text">
+                  <span className="people-row-name">{r.name}</span>
+                  <span className="people-row-meta">
+                    {[
+                      r.discord && r.discord !== r.name ? r.discord : null,
+                      `${r.count} ${r.count === 1 ? "recording" : "recordings"}`,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
                 </span>
               </button>
             </li>

@@ -13,6 +13,7 @@ import { transcriptionBlocker, type Blocker } from "../blockers";
 import { setStatus } from "../status";
 import { change, edit, flushDoc, openDoc, redo, transcriptData, undo, useDoc } from "../recordings/docs";
 import { nameOf, useNames } from "../people";
+import { avatarHash } from "../images";
 import { SpeakerPopover } from "./SpeakerPopover";
 import { setSaved, useRecordings } from "../recordings/list";
 import { transcribe, useTranscribing } from "../transcribe";
@@ -264,6 +265,7 @@ function OpenRecording({ path, state, canUndo, canRedo }: { path: string; state:
         editable
         speakers={speakers}
         nameOf={names}
+        avatarOf={(id) => avatarHash(id, state)}
         speakerMenu={(userId, close) => <SpeakerPopover path={path} rec={state} userId={userId} close={close} />}
         onSeek={seekToSegment}
         onEdit={(next, key) => edit(path, next, key)}

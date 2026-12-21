@@ -3,6 +3,8 @@ import { StatsPanel } from "./StatsPanel";
 import { AiPanel } from "./AiPanel";
 import { Menu } from "./Menu";
 import { SpeakerPopover } from "./SpeakerPopover";
+import { Avatar } from "./Avatar";
+import { avatarHash } from "../images";
 import { formatMs } from "./transcriptOps";
 import { change, transcriptData, useDoc } from "../recordings/docs";
 import { runAiPrompt, useAiRuns } from "../recordings/ai";
@@ -76,6 +78,7 @@ function SpeakersPanel({ path, state, nameOf }: { path: string; state: SessionSt
         {rows.map(([id, ms]) => (
           <li key={id}>
             <div className="reader-speaker">
+              <Avatar userId={id} name={nameOf(id)} hash={avatarHash(id, state)} />
               <Menu label={nameOf(id) + (id === state.self_user_id ? " (you)" : "")} align="left" title="Rename or open this person">
                 {(close) => <SpeakerPopover path={path} rec={state} userId={id} close={close} />}
               </Menu>

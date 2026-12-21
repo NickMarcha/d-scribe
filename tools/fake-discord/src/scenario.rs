@@ -54,6 +54,9 @@ pub struct Member {
     /// Server nickname; d-scribe shows it instead of the username.
     #[serde(default)]
     pub nick: Option<String>,
+    /// Avatar hash. The fake's HTTP server serves a picture for any hash.
+    #[serde(default)]
+    pub avatar: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]

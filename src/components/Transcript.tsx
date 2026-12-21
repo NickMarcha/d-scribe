@@ -11,6 +11,8 @@ import {
 } from "./transcriptOps";
 import { setSetting, useSetting } from "../settingsStore";
 import { Menu } from "./Menu";
+import { Avatar } from "./Avatar";
+import { avatarHash } from "../images";
 import "./Transcript.css";
 
 export interface Speaker {
@@ -28,6 +30,8 @@ interface TranscriptProps {
   nameOf: (userId: string) => string;
   /** Content of the small panel that opens from a speaker's name (renaming them). */
   speakerMenu?: (userId: string, close: () => void) => ReactNode;
+  /** The picture someone had in this recording (an avatar hash). */
+  avatarOf?: (userId: string) => string | null;
   onSeek: (index: number) => void;
   /** `coalesceKey` groups consecutive edits (typing in one segment) into one undo step. */
   onEdit: (next: TranscriptData, coalesceKey?: string) => void;
@@ -167,6 +171,7 @@ export function Transcript(props: TranscriptProps) {
             layout={layout}
             nameOf={props.nameOf}
             speakerMenu={props.speakerMenu}
+            avatarOf={props.avatarOf}
           />
         ) : (
           <Editor {...props} setRowRef={setRowRef} />
@@ -259,6 +264,7 @@ function Reader({
   layout,
   nameOf,
   speakerMenu,
+  avatarOf,
 }: {
   data: TranscriptData;
   activeIndex: number | null;
@@ -270,6 +276,7 @@ function Reader({
   layout: ReaderLayout;
   nameOf: (userId: string) => string;
   speakerMenu?: (userId: string, close: () => void) => ReactNode;
+  avatarOf?: (userId: string) => string | null;
 }) {
   // Once there is text, leave out segments without any (silence, noise).
   const hasText = data.texts.some((t) => t?.trim());
@@ -289,7 +296,7 @@ function Reader({
       return parts;
     });
   }, [data.segments, data.texts, hasText, layout, nameOf]);
-  const head = (block: { userId: string; speaker: string }) => <SpeakerName block={block} menu={speakerMenu} />;
+  const head = (block: { userId: string; speaker: string }) => <SpeakerName block={block} menu={speakerMenu} avatar={avatarOf?.(block.userId)} />;
 
   const segment = (i: number) => {
     const text = (data.texts[i] ?? "").trim();
@@ -360,11 +367,30 @@ export function TurnBlocks<B extends { userId: string; speaker: string; indices:
   );
 }
 
-/** A speaker's name; with `menu`, a button that opens it (rename, open the person). */
-function SpeakerName({ block, menu }: { block: { userId: string; speaker: string }; menu?: (userId: string, close: () => void) => ReactNode }) {
-  if (!menu) return <span className="reader-speaker">{block.speaker}</span>;
+/**
+ * A speaker's picture and name; with `menu`, the name is a button that opens it (rename, open
+ * the person). `avatar` is the picture's hash in this recording; without it, their latest one.
+ */
+function SpeakerName({
+  block,
+  menu,
+  avatar,
+}: {
+  block: { userId: string; speaker: string };
+  menu?: (userId: string, close: () => void) => ReactNode;
+  avatar?: string | null;
+}) {
+  const picture = <Avatar userId={block.userId} name={block.speaker} hash={avatar ?? avatarHash(block.userId)} />;
+  if (!menu)
+    return (
+      <span className="reader-speaker">
+        {picture}
+        <span className="reader-speaker-name">{block.speaker}</span>
+      </span>
+    );
   return (
     <div className="reader-speaker">
+      {picture}
       <Menu label={block.speaker} align="left" title="Rename or open this person">
         {(close) => menu(block.userId, close)}
       </Menu>
