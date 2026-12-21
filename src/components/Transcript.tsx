@@ -11,6 +11,7 @@ import {
 } from "./transcriptOps";
 import { setSetting, useSetting } from "../settingsStore";
 import { Menu } from "./Menu";
+import { copyText, openContextMenu } from "./ContextMenu";
 import { Avatar } from "./Avatar";
 import { avatarHash } from "../images";
 import { callNotes, placeNotes, type CallNote } from "./callNotes";
@@ -96,6 +97,58 @@ export function Transcript(props: TranscriptProps) {
     else rowRefs.current.delete(i);
   };
 
+  /** One line as text: time, name and words. */
+  const lineText = (i: number) =>
+    `[${formatMs(data.segments[i].start_ms)}] ${props.nameOf(data.segments[i].user_id)}: ${(data.texts[i] ?? "").trim()}`;
+
+  /** Right-click on a line in the reader. */
+  const lineMenu = (i: number, close: () => void) => {
+    const text = (data.texts[i] ?? "").trim();
+    const busy = props.retranscribingIndex !== null || props.retranscribeDisabled;
+    return (
+      <>
+        <button type="button" onClick={() => { close(); props.onSeek(i); }}>
+          Play from here
+        </button>
+        {text && (
+          <>
+            <button type="button" onClick={() => { close(); copyText(text, "Copied the line"); }}>
+              Copy text
+            </button>
+            <button type="button" onClick={() => { close(); copyText(lineText(i), "Copied the line"); }}>
+              Copy with name and time
+            </button>
+          </>
+        )}
+        {editable && (
+          <>
+            <div className="menu-separator" />
+            <button type="button" disabled={busy} onClick={() => { close(); props.onRetranscribe(i); }}>
+              Transcribe this line again
+            </button>
+            <button type="button" onClick={() => { close(); setMode("edit"); }}>
+              Edit transcript
+            </button>
+          </>
+        )}
+      </>
+    );
+  };
+
+  /** Right-click on the reader outside a line. */
+  const transcriptMenu = (close: () => void) => {
+    const lines = data.segments.map((_, i) => i).filter((i) => (data.texts[i] ?? "").trim());
+    return (
+      <button
+        type="button"
+        disabled={lines.length === 0}
+        onClick={() => { close(); copyText(lines.map(lineText).join("\n"), "Copied the transcript"); }}
+      >
+        Copy transcript
+      </button>
+    );
+  };
+
   function onKeyDown(e: KeyboardEvent) {
     if (view !== "edit" || !(e.ctrlKey || e.metaKey)) return;
     const key = e.key.toLowerCase();
@@ -161,7 +214,11 @@ export function Transcript(props: TranscriptProps) {
         )}
       </div>
 
-      <div className={`transcript-body${view === "read" ? " transcript-read" : ""}`} ref={bodyRef}>
+      <div
+        className={`transcript-body${view === "read" ? " transcript-read" : ""}`}
+        ref={bodyRef}
+        onContextMenu={view === "read" ? (e) => openContextMenu(e, transcriptMenu) : undefined}
+      >
         {data.segments.length === 0 ? (
           <p className="transcript-empty">No segments yet.</p>
         ) : view === "read" ? (
@@ -177,6 +234,7 @@ export function Transcript(props: TranscriptProps) {
             speakerMenu={props.speakerMenu}
             avatarOf={props.avatarOf}
             events={props.events}
+            lineMenu={lineMenu}
           />
         ) : (
           <Editor {...props} setRowRef={setRowRef} />
@@ -271,6 +329,7 @@ function Reader({
   speakerMenu,
   avatarOf,
   events,
+  lineMenu,
 }: {
   data: TranscriptData;
   activeIndex: number | null;
@@ -284,6 +343,8 @@ function Reader({
   speakerMenu?: (userId: string, close: () => void) => ReactNode;
   avatarOf?: (userId: string) => string | null;
   events?: CallEvent[];
+  /** Right-click on a line. */
+  lineMenu: (i: number, close: () => void) => ReactNode;
 }) {
   // Once there is text, leave out segments without any (silence, noise).
   const hasText = data.texts.some((t) => t?.trim());
@@ -318,6 +379,7 @@ function Reader({
         ref={setRowRef(i)}
         className={`reader-seg${activeIndex === i ? " active" : ""}${text ? "" : " empty"}`}
         onClick={() => onSeek(i)}
+        onContextMenu={(e) => openContextMenu(e, (close) => lineMenu(i, close))}
         title={`${formatMs(seg.start_ms)} to ${formatMs(seg.end_ms)}`}
       >
         {text ? highlight(text, query, i === currentMatch) : `${formatMs(seg.end_ms - seg.start_ms)} of speech`}{" "}
@@ -430,7 +492,7 @@ function SpeakerName({
       </span>
     );
   return (
-    <div className="reader-speaker">
+    <div className="reader-speaker" onContextMenu={(e) => openContextMenu(e, (close) => menu(block.userId, close))}>
       {picture}
       <Menu label={block.speaker} align="left" title="Rename or open this person">
         {(close) => menu(block.userId, close)}

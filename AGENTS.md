@@ -124,6 +124,7 @@ Settings stored in `settings.json` (tauri-plugin-store). Edited in the settings 
 ## UI and writing
 
 - UI follows Uncodixify: plain toolbar + underline tabs, 6px radius, 1px borders, no gradients/glows/pills, shadows max `0 2px 8px rgba(0,0,0,0.1)`. Colors come from the CSS variables in `src/App.css` (stone/zinc neutrals, muted teal accent); don't add new hex colors in components. Font: IBM Plex Sans/Mono (bundled via fontsource).
+- Right-click: `components/ContextMenu.tsx` replaces the browser menu everywhere but text fields (they keep the system one for paste and spelling); selected text gets Copy. `openContextMenu(e, close => items)` takes the same items as a `Menu` panel. Menus on recording rows, tabs, transcript lines (and the reader for the whole transcript), speaker names and people.
 - User-facing text follows Unslop: sentence case, plain words, no em dashes, say what a thing does.
 
 ## Planned (roadmap)

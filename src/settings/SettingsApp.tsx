@@ -1,3 +1,4 @@
+import { ContextMenuHost } from "../components/ContextMenu";
 import { useEffect, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
@@ -117,6 +118,7 @@ export function SettingsApp() {
           </div>
         </main>
       </div>
+      <ContextMenuHost />
       {status && (
         <footer className="settings-footer">
           <p className="status-line" role="status" title={status}>

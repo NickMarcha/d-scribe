@@ -7,7 +7,20 @@ import { personName, usePeople } from "../people";
 import { useDoc } from "../recordings/docs";
 import { useRecordings } from "../recordings/list";
 import { placeLabel } from "../components/RecordingsOverview";
-import { closeTab, modelChanged, setHandle, useWorkspace, type Model, type TabRef } from "./store";
+import { openContextMenu } from "../components/ContextMenu";
+import {
+  canReopenTab,
+  closeOtherTabs,
+  closeTab,
+  hasSiblings,
+  modelChanged,
+  openTab,
+  reopenClosedTab,
+  setHandle,
+  useWorkspace,
+  type Model,
+  type TabRef,
+} from "./store";
 import "./Panes.css";
 
 /**
@@ -73,6 +86,25 @@ function TabButton({ tab, tabProps }: { tab: TabNode<TabRef>; tabProps: HTMLAttr
       onAuxClick={(e) => {
         if (e.button === 1) closeTab(tab.id);
       }}
+      onContextMenu={(e) =>
+        openContextMenu(e, (close) => (
+          <>
+            <button type="button" onClick={() => { close(); closeTab(tab.id); }}>
+              Close
+            </button>
+            <button type="button" disabled={!hasSiblings(tab.id)} onClick={() => { close(); closeOtherTabs(tab.id); }}>
+              Close other tabs
+            </button>
+            <button type="button" disabled={!canReopenTab()} onClick={() => { close(); reopenClosedTab(); }}>
+              Reopen closed tab
+            </button>
+            <div className="menu-separator" />
+            <button type="button" disabled={!hasSiblings(tab.id)} onClick={() => { close(); openTab(tab.data, { split: "right" }); }}>
+              Move to the side
+            </button>
+          </>
+        ))
+      }
     >
       {tab.data.kind === "live" && (
         <span className="recording-indicator" aria-hidden="true">

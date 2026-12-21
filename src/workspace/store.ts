@@ -165,6 +165,20 @@ export function closeRef(ref: TabRef) {
   if (allTabs(workspace.get().layout).some((t) => t.id === id)) handle?.closeTab(id);
 }
 
+/** Closes every other tab in the pane that holds this one. */
+export function closeOtherTabs(id: string) {
+  const tabs = allTabs(workspace.get().layout);
+  const set = tabs.find((t) => t.id === id)?.tabsetId;
+  for (const t of tabs) if (t.tabsetId === set && t.id !== id) handle?.closeTab(t.id);
+}
+
+/** Whether a tab shares its pane with others. */
+export function hasSiblings(id: string) {
+  const tabs = allTabs(workspace.get().layout);
+  const set = tabs.find((t) => t.id === id)?.tabsetId;
+  return tabs.some((t) => t.tabsetId === set && t.id !== id);
+}
+
 export function focusTab(id: string) {
   handle?.selectTab(id);
 }
@@ -191,6 +205,10 @@ export function tabAt(index: number) {
 export function closeActiveTab() {
   const id = workspace.get().activeTabId;
   if (id) handle?.closeTab(id);
+}
+
+export function canReopenTab() {
+  return closed.length > 0;
 }
 
 export function reopenClosedTab() {

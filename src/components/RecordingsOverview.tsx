@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { GuildIcon } from "./Avatar";
 import { Menu } from "./Menu";
+import { openContextMenu } from "./ContextMenu";
 import "./RecordingsOverview.css";
 
 export interface ProjectMeta {
@@ -227,8 +228,33 @@ export function RecordingsOverview({ projects, retentionDays, maxGb, activePath,
               const shown = p.speakers.slice(0, MAX_SPEAKERS_SHOWN);
               const more = p.speakers.length - shown.length;
               const name = p.title || placeLabel(p);
+              const items = (close: () => void, withOpen: boolean) => (
+                <>
+                  {withOpen && (
+                    <button type="button" onClick={() => { close(); onOpen(p.path); }}>
+                      Open
+                    </button>
+                  )}
+                  <button type="button" onClick={() => { close(); onOpen(p.path, { background: true }); }}>
+                    Open in new tab
+                  </button>
+                  <button type="button" onClick={() => { close(); onOpen(p.path, { side: true }); }}>
+                    Open to the side
+                  </button>
+                  <div className="menu-separator" />
+                  <button type="button" onClick={() => { close(); onSetSaved(p.path, !p.saved); }}>
+                    {p.saved ? "Unsave" : "Save"}
+                  </button>
+                  <button type="button" className="menu-danger" onClick={() => { close(); onDelete(p.path); }}>
+                    Delete
+                  </button>
+                </>
+              );
               return (
-                <li key={p.path} className={`recording-row${p.path === activePath ? " recording-row--active" : ""}`}>
+                <li
+                  key={p.path}
+                  onContextMenu={(e) => openContextMenu(e, (close) => items(close, true))}
+                  className={`recording-row${p.path === activePath ? " recording-row--active" : ""}`}>
                   <button
                     type="button"
                     className="recording-open"
@@ -257,23 +283,7 @@ export function RecordingsOverview({ projects, retentionDays, maxGb, activePath,
                     </span>
                   </button>
                   <Menu label="..." ariaLabel={`Options for ${name}`} title="Open, save or delete">
-                    {(close) => (
-                      <>
-                        <button type="button" onClick={() => { close(); onOpen(p.path, { background: true }); }}>
-                          Open in new tab
-                        </button>
-                        <button type="button" onClick={() => { close(); onOpen(p.path, { side: true }); }}>
-                          Open to the side
-                        </button>
-                        <div className="menu-separator" />
-                        <button type="button" onClick={() => { close(); onSetSaved(p.path, !p.saved); }}>
-                          {p.saved ? "Unsave" : "Save"}
-                        </button>
-                        <button type="button" className="menu-danger" onClick={() => { close(); onDelete(p.path); }}>
-                          Delete
-                        </button>
-                      </>
-                    )}
+                    {(close) => items(close, false)}
                   </Menu>
                 </li>
               );

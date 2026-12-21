@@ -3,6 +3,7 @@ import { discordName, personName, usePeople } from "../people";
 import { useRecordings } from "../recordings/list";
 import { openTab, useWorkspace, allTabs } from "../workspace/store";
 import { Avatar } from "./Avatar";
+import { openContextMenu } from "./ContextMenu";
 import "./People.css";
 
 /** Everyone you have recorded, most recent first, with how many recordings you share. */
@@ -68,6 +69,21 @@ export function PeopleList() {
                 type="button"
                 className={`people-row${activeRef?.kind === "person" && activeRef.userId === r.id ? " active" : ""}`}
                 onClick={() => openTab({ kind: "person", userId: r.id })}
+                onContextMenu={(e) =>
+                  openContextMenu(e, (close) => (
+                    <>
+                      <button type="button" onClick={() => { close(); openTab({ kind: "person", userId: r.id }); }}>
+                        Open
+                      </button>
+                      <button type="button" onClick={() => { close(); openTab({ kind: "person", userId: r.id }, { background: true }); }}>
+                        Open in new tab
+                      </button>
+                      <button type="button" onClick={() => { close(); openTab({ kind: "person", userId: r.id }, { split: "right" }); }}>
+                        Open to the side
+                      </button>
+                    </>
+                  ))
+                }
               >
                 <Avatar
                   userId={r.id}

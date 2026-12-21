@@ -8,6 +8,7 @@ import { DetailPanel } from "./components/DetailPanel";
 import { PlayerBar } from "./components/PlayerBar";
 import { TaskBar } from "./components/TaskBar";
 import { DeleteDialog } from "./components/DeleteDialog";
+import { ContextMenuHost } from "./components/ContextMenu";
 import { useUpdater } from "./components/UpdateNotice";
 import { Panes } from "./workspace/Panes";
 import { useShortcuts } from "./workspace/shortcuts";
@@ -98,6 +99,7 @@ function App() {
       )}
       <BottomBar />
       <DeleteDialog />
+      <ContextMenuHost />
     </div>
   );
 }

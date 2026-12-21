@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { StatsPanel } from "./StatsPanel";
 import { AiPanel } from "./AiPanel";
+import { openContextMenu } from "./ContextMenu";
 import { Menu } from "./Menu";
 import { SpeakerPopover } from "./SpeakerPopover";
 import { Avatar } from "./Avatar";
@@ -77,7 +78,10 @@ function SpeakersPanel({ path, state, nameOf }: { path: string; state: SessionSt
       <ul>
         {rows.map(([id, ms]) => (
           <li key={id}>
-            <div className="reader-speaker">
+            <div
+              className="reader-speaker"
+              onContextMenu={(e) => openContextMenu(e, (close) => <SpeakerPopover path={path} rec={state} userId={id} close={close} />)}
+            >
               <Avatar userId={id} name={nameOf(id)} hash={avatarHash(id, state)} />
               <Menu label={nameOf(id) + (id === state.self_user_id ? " (you)" : "")} align="left" title="Rename or open this person">
                 {(close) => <SpeakerPopover path={path} rec={state} userId={id} close={close} />}
