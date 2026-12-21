@@ -336,6 +336,10 @@ One behaviour change comes with panes. Today the transcript scrolls with the pag
 - Under 560 px of pane width the gutter folds into one line above the text (picture, name, time), which is today's layout.
 - This uses a container query on the pane, not a media query on the window, because a split pane can be narrow in a wide window.
 - Join, leave and mute lines are small, muted, centred rows between blocks.
+- Two views in Read, chosen in the transcript toolbar and remembered (`reader_layout`):
+  - **Grouped**: a speaker's turns joined into paragraphs, one time per block, a new block after a 20 s pause. Today's reader.
+  - **Each turn**: every turn on its own line with its own time in the gutter; the name and picture once per run of one speaker's turns. Wanted because a call with one or two speakers otherwise shows minutes under a single time.
+- A recording in progress always uses Each turn (today `LiveTurns.tsx`), so text appears where the turn already is.
 
 ### Window size
 
@@ -890,7 +894,7 @@ Built so far: one clock shared by the session and both WAV files; `WavRecorder` 
 - Window: 1280 x 800, minimum size, window-state plugin, remove the 960 px cap.
 - Shell: top bar, sidebar with `RecorderCard` and `RecordingsList`, `Panes` with the library, `DetailPanel`, bottom bar with `PlayerBar` and `TaskBar`.
 - `workspace/store.ts`, `workspace.json`, shortcuts, tab menu.
-- `RecordingTab`, `LiveRecordingTab`. `Transcript` loses `extraViews`. Gutter layout with the 70 character column.
+- `RecordingTab`, `LiveRecordingTab`. `Transcript` loses `extraViews`. Gutter layout with the 70 character column. The Grouped and Each turn views.
 - Narrow window behaviour.
 - Settings stays a tab-like page for this phase: a "Settings" tab kind in the panes, so nothing is lost before phase 4.
 - Touches: `App.tsx`, `App.css`, `Session.tsx` (deleted at the end), `Transcript.tsx` and its CSS, `RecordingsOverview.tsx` (becomes `RecordingsList`), `PlaybackBar.tsx`, `tauri.conf.json`, `Cargo.toml`, capabilities, `ui.tsx`.

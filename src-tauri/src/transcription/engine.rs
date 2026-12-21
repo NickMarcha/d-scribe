@@ -267,6 +267,16 @@ pub fn device_index(kind: EngineKind, engine_dir: &Path, wanted: &str) -> Result
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn markers_for_no_speech_are_not_kept_as_text() {
+        let body = serde_json::json!({ "segments": [
+            { "text": " [BLANK_AUDIO]", "no_speech_prob": 0.1, "avg_logprob": -0.3 },
+            { "text": " See [MUSIC] if it works.", "no_speech_prob": 0.1, "avg_logprob": -0.3 },
+            { "text": " Say [hello] there.", "no_speech_prob": 0.1, "avg_logprob": -0.3 }
+        ] });
+        assert_eq!(speech_text(&body), "See if it works. Say [hello] there.");
+    }
+
     use super::*;
 
     thread_local! {
@@ -680,7 +690,8 @@ fn inference(body: &serde_json::Value, language: &str) -> Result<Inference, Stri
 
 /// Text of the parts whisper thinks are speech. Uses whisper's own rule for dropping a
 /// segment (no-speech probability > 0.6 with average log probability < -1) and removes special
-/// tokens such as NB-Whisper's `<|nocaptions|>`.
+/// tokens such as NB-Whisper's `<|nocaptions|>` and whisper.cpp's markers for no speech, such as
+/// `[BLANK_AUDIO]` (square brackets around capitals).
 fn speech_text(body: &serde_json::Value) -> String {
     let parts: Vec<&str> = match body["segments"].as_array() {
         Some(segs) => segs
@@ -701,7 +712,15 @@ fn speech_text(body: &serde_json::Value) -> String {
             None => break,
         }
     }
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    text.split_whitespace().filter(|w| !is_marker(w)).collect::<Vec<_>>().join(" ")
+}
+
+/// `[BLANK_AUDIO]`, `[MUSIC]` and the like: whisper.cpp's notes about the audio, not speech.
+fn is_marker(word: &str) -> bool {
+    word.len() > 2
+        && word.starts_with('[')
+        && word.ends_with(']')
+        && word[1..word.len() - 1].chars().all(|c| c.is_ascii_uppercase() || c == '_')
 }
 
 impl Drop for WhisperServer {
