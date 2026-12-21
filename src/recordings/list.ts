@@ -3,6 +3,7 @@ import { createStore } from "../store";
 import { getSetting } from "../settingsStore";
 import type { ProjectMeta } from "../components/RecordingsOverview";
 import { flushDoc, openPaths } from "./docs";
+import { allTabs, getWorkspace } from "../workspace/store";
 
 /** The recordings list, newest first. */
 const recordings = createStore<ProjectMeta[]>([]);
@@ -16,14 +17,18 @@ export async function retention() {
   };
 }
 
-/** Deletes expired unsaved recordings (never one that is open), then reads the list again. */
+/** Deletes expired unsaved recordings (never one that is open or in a tab), then reads the list again. */
 export async function refreshRecordings() {
   try {
     const { days, maxGb } = await retention();
     await invoke("purge_recent_command", {
       retentionDays: days,
       maxBytes: Math.round(maxGb * 1024 ** 3),
-      keepPaths: openPaths(),
+      // Open recordings and every recording in a tab, loaded or not.
+      keepPaths: [
+        ...openPaths(),
+        ...allTabs(getWorkspace().layout).flatMap((t) => (t.ref.kind === "recording" ? [t.ref.path] : [])),
+      ],
     });
     recordings.set(await invoke<ProjectMeta[]>("list_projects_with_meta_command"));
   } catch (e) {

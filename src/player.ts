@@ -152,3 +152,8 @@ export function setVolume(track: "remote" | "local", volume: number) {
   if (track === "remote" && s.mode !== "local") elements.remote.volume = volume;
   if (track === "local" && s.mode !== "remote") elements.local.volume = volume;
 }
+
+export const isPlaying = () => player.get().playing;
+export const loadedPath = () => player.get().path;
+/** The player state now, outside React. */
+export const playerState = () => player.get();

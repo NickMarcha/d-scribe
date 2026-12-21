@@ -1,11 +1,9 @@
-import { formatMs } from "./transcriptOps";
+import { formatMs, groupBlocks } from "./transcriptOps";
+import { TurnBlocks } from "./Transcript";
 import type { SessionSegment } from "../types";
 import "./Transcript.css";
 
-/**
- * The recording in progress, one turn per row with its own time. Unlike the reader, turns are
- * never joined: while recording you want to see each one arrive.
- */
+/** The recording in progress, like the reader's "Each turn" view: every turn with its own time. */
 export function LiveTurns({
   segments,
   textOf,
@@ -18,27 +16,21 @@ export function LiveTurns({
 }) {
   if (segments.length === 0) return <p className="transcript-empty">Nobody has spoken yet.</p>;
   return (
-    <div className="transcript live-turns">
-      {segments.map((seg) => {
-        const text = textOf(seg).trim();
-        return (
-          <section key={`${seg.start_ms}-${seg.end_ms}`} className="reader-block">
-            <div className="reader-meta">
-              <span className="reader-speaker">{seg.speaker_name ?? seg.user_id}</span>
-              <span className="reader-time">{formatMs(seg.start_ms)}</span>
-            </div>
-            <p className="reader-text">
-              {text ? (
-                text
-              ) : (
-                <span className="reader-seg empty">
-                  {transcribing ? "Waiting for transcription" : `${formatMs(seg.end_ms - seg.start_ms)} of speech`}
-                </span>
-              )}
-            </p>
-          </section>
-        );
-      })}
+    <div className="transcript-read live-turns">
+      <TurnBlocks
+        blocks={groupBlocks(segments)}
+        startOf={(i) => segments[i].start_ms}
+        line={(i) => {
+          const seg = segments[i];
+          const text = textOf(seg).trim();
+          if (text) return text;
+          return (
+            <span className="reader-seg empty">
+              {transcribing ? "Waiting for transcription" : `${formatMs(seg.end_ms - seg.start_ms)} of speech`}
+            </span>
+          );
+        }}
+      />
     </div>
   );
 }

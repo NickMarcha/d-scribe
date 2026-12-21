@@ -154,7 +154,7 @@ Not verified by me: the exact role names `Workspace` puts on the strip and panel
 +--------------------------------------------------------------------------+
 ```
 
-- **Top bar.** App name, a button that collapses the sidebar, Discord status (as today), update notice, a Settings button that opens the settings window, and a button that collapses the right panel.
+- **Top bar.** App name, a button that collapses the sidebar, Discord status (as today), the Auto-record and Auto-transcribe switches (see Rules for automatic recording and transcription), update notice, a Settings button that opens the settings window, and a button that collapses the right panel.
 - **Sidebar.** Collapsible, resizable, 240 to 420 px, default 300. From the top: the recording in progress if there is one, or the Start button if not. Then two sections with plain underline tabs, Recordings and People. Recordings is today's `RecordingsOverview` reshaped for a narrow column: search box, a Filters disclosure (server, channel, person, saved only), then rows grouped by day.
 - **Main area.** The pane library. Empty state when nothing is open: one sentence and the Start button.
 - **Right panel.** Collapsible, resizable, 260 to 420 px, default 300. Follows the active tab. Three sections with underline tabs: Speakers, Stats, AI. Hidden when the active tab has nothing to show.
@@ -681,6 +681,35 @@ The transcript shows join and leave as lines between blocks: "Alex joined, 12:04
 
 **Auto-record from events.** The member list in the backend is kept current by these events, not only by the 2 s poll. With that, the auto-record state machine moves from `Session.tsx` to Rust (`auto_record.rs`): start at two members, stop on leaving the channel or after `AUTO_STOP_GRACE_MS` alone, skip a channel after a manual Stop. Reasons: webviews throttle timers in hidden windows and d-scribe spends its life in the tray, the logic gets tests against the fake Discord, and the 3 s `get_channel_info_command` poll in `Session.tsx` goes away. It emits `recording-started` and `recording-stopped`, and `recorder.ts` reacts to those the same way for manual and automatic recordings.
 
+### Rules for automatic recording and transcription (phase 5)
+
+Asked for by the user: easy global switches, and a say in which calls they apply to.
+
+**Switches in the top bar.** Two switches, Auto-record and Auto-transcribe, always visible. They are the same settings as in the settings window (`auto_record`, `transcribe_while_recording`; from phase 6 Auto-transcribe also covers transcribing after Stop, `auto_transcribe`). Turning Auto-record on still asks once for confirmation, as today. The top bar switches come with the shell in phase 3; the rules below come in phase 5.
+
+**Rules.** Each of the two has its own list and a mode:
+
+- **Everyone except these** (the default; an empty list means every call).
+- **Only these.**
+
+A list holds servers, channels (a DM or group call counts as a channel) and people. A call matches the list when its channel or its server is on it, or when anyone on it is in the call. "Only these" runs when the call matches; "Everyone except these" runs when it doesn't. So a person on an except list keeps a call from being recorded while they are in it, which is the privacy case: someone who asked not to be recorded.
+
+**When rules are checked.** Auto-record checks when it would start, and again whenever someone joins (needs the join events of phase 5). If a call stops matching during a recording auto-record started, for example an excluded person joins, the recording stops right away, with no grace period, and the status says why. When they leave, auto-record starts a new recording. Auto-transcribe checks when a recording starts and when someone joins; a join that stops the match switches transcription off for that recording, with the reason under the switch. It isn't switched back on by itself.
+
+**Manual always wins.** Start and the recording's own switch ignore the rules. Rules only decide what happens automatically.
+
+**Where to edit.** The settings window (Recording section, one list per switch, items picked from servers, channels and people you have been in calls with). Shortcuts where the thing is: a person's popover and tab ("Never auto-record with Alex"), the recording in progress's menu ("Never auto-record in this channel"), and the menu next to each top bar switch, which shows the mode and the list and links to the settings window.
+
+**Stored** in `settings.json`:
+
+```
+auto_record_rules:     { mode: "except" | "only", items: RuleItem[] }
+auto_transcribe_rules: { mode: "except" | "only", items: RuleItem[] }
+RuleItem = { kind: "server" | "channel" | "person", id: string, name: string }   // name for display only
+```
+
+**Where the logic lives.** `auto_record.rs` (phase 5) already owns the member list and the start and stop decisions, so the matching is one pure function there, `rule_matches(rules, call) -> bool`, with unit tests, used for both lists.
+
 **Channel switches.** Subscribe to `VOICE_CHANNEL_SELECT` and, once it is seen working against real Discord, slow the `GET_SELECTED_VOICE_CHANNEL` poll from 2 s to 15 s as a safety net. Until then the poll stays as it is.
 
 **Logging only, no UI.** On connect and on `VOICE_SETTINGS_UPDATE`, log Discord's selected input and output device by name. Compare the input device's name with d-scribe's microphone (`mic_device_id`, or the system default) and log a warning when they differ. Subscribe to `VOICE_CONNECTION_STATUS` and log state changes and the average ping, at most one line a minute. This is for reading bug reports. It touches only `client.rs`, so it can ship with any phase.
@@ -783,6 +812,8 @@ Kept as they are: `user_labels` and `speaker_name`. They are the last step of na
 | `auto_transcribe` | new, `"off"` or `"all"`, default `"off"` |
 | `recent_text_retention_days` | new, days to keep an unsaved recording's text after its audio is gone, 0 = forever (default) |
 | `silence_mic_when_muted` | new, default `true`: write silence to `you.wav` while you are self-muted in Discord |
+| `auto_record_rules`, `auto_transcribe_rules` | new (phase 5), `{ mode, items }`, default `{ mode: "except", items: [] }` |
+| `reader_layout` | new (phase 3), `"grouped"` or `"turns"` |
 | everything else | unchanged |
 
 No conversion from the old keys. The old ones are ignored and the defaults apply.
@@ -891,7 +922,18 @@ Built so far: one clock shared by the session and both WAV files; `WavRecorder` 
 
 ### 3. Workspace
 
+Built so far: the spike passed all five checks (`src/__tests__/paneLibrary.test.tsx`), so `react-resizable-panels` 4.27.6 is pinned. The window is 1280 x 800 with the window-state plugin. Top bar with the Auto-record and Auto-transcribe switches, sidebar (recorder card, recordings list), tabs in split panes (`workspace/store.ts`, `workspace/Panes.tsx`, `workspace.json`), right panel with Stats and AI, bottom bar with the player, status line and tasks. Overlays under 900 px. The reader's gutter, the 70 character column and the Grouped and Each turn views. `Session.tsx` is gone. Shortcuts: Ctrl+W, Ctrl+Tab, Ctrl+Shift+T, Ctrl+1 to 9, Ctrl+\, Ctrl+B, Ctrl+Alt+B, Ctrl+, and Space.
+
+Different from the plan above, on purpose:
+
+- One tab per recording in the whole window, not per pane. Tab ids come from the ref, so opening a recording that is open anywhere focuses it. "Move to the side" moves the tab rather than copying it.
+- Hidden tabs stay mounted (`keep-mounted`, with `lazyTabContent`), so scroll position, Read or Edit and the search box survive a tab switch without saving view state. Scroll positions are not saved across a restart.
+- The empty pane has the sentence but no Start button: Start lives in the sidebar card, and two would be confusing.
+- The sidebar card's button is "Stop"; the live tab's is "Stop recording".
+- Not yet: Ctrl+F, Ctrl+Shift+F, Ctrl+Alt+Left and Right, the Speakers section (phase 5), People in the sidebar (phase 5).
+
 - Window: 1280 x 800, minimum size, window-state plugin, remove the 960 px cap.
+- Top bar switches for Auto-record and Auto-transcribe.
 - Shell: top bar, sidebar with `RecorderCard` and `RecordingsList`, `Panes` with the library, `DetailPanel`, bottom bar with `PlayerBar` and `TaskBar`.
 - `workspace/store.ts`, `workspace.json`, shortcuts, tab menu.
 - `RecordingTab`, `LiveRecordingTab`. `Transcript` loses `extraViews`. Gutter layout with the 70 character column. The Grouped and Each turn views.
@@ -917,6 +959,7 @@ Built so far: one clock shared by the session and both WAV files; `WavRecorder` 
 - Pictures, colours, server icons, the cache.
 - Voice-state subscriptions, join, leave and mute lines, skipping self-muted stretches.
 - Auto-record in the backend. `VOICE_CHANNEL_SELECT`.
+- Rules for auto-record and auto-transcribe: `rule_matches`, the two lists in settings, the shortcuts in the person popover and the recording menu.
 - Discord device and connection logging.
 - Fake Discord additions.
 - Touches: `discord_rpc/client.rs`, `session/recorder.rs`, `project.rs`, `export/`, `aiConfig.ts`, `Transcript.tsx`, `StatsPanel.tsx`, `RecordingsList.tsx`, `tools/fake-discord`.
@@ -942,6 +985,8 @@ Answered by the user:
 6. **Auto-record.** Doesn't open a tab; the sidebar card shows it.
 7. **Person.** Opens as a tab.
 8. **Tray.** Settings goes in the tray menu in phase 4.
+9. **Reader views.** Grouped and Each turn, a toolbar choice (phase 3).
+10. **Global switches.** Auto-record and Auto-transcribe in the top bar (phase 3), with per-call rules: "Everyone except these" or "Only these", over servers, channels and people (phase 5).
 
 Out of scope, decided: text chat from the call, Discord notifications, friends, activities.
 

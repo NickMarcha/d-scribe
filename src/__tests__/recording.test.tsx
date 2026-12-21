@@ -1,38 +1,40 @@
-// A recording in progress has its own tab, so the recordings list stays usable meanwhile.
+// The recording in progress is a tab like any other, so the recordings list stays usable meanwhile.
 
 import { describe, expect, it } from "vitest";
 import { defaultBackend, PATH_A, recordingC, recordingPath } from "./fakeBackend";
 import { goToTab, openRecording, renderApp, screen, settle, waitFor, within } from "./ui";
 
-const tab = (name: string) => screen.queryByRole("tab", { name });
+const tab = (name: string | RegExp) => screen.queryByRole("tab", { name });
+const sidebar = () => screen.getByRole("complementary", { name: "Recordings" });
 
 describe("recording tab", () => {
-  it("you can open earlier recordings while recording, and Stop opens the new one", async () => {
+  it("you can open earlier recordings while recording, and Stop turns its tab into the new recording", async () => {
     const backend = defaultBackend();
     backend.nextRecording = recordingC();
     const user = await renderApp();
 
     await user.click(screen.getByRole("button", { name: "Start recording" }));
     // Starting it yourself shows the recording.
-    expect(tab("Recording")).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByRole("tab", { name: "Recording" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("button", { name: "Stop recording" })).toBeInTheDocument();
-
-    await goToTab(user, "Recordings");
+    // The sidebar shows it too, with its own Stop.
+    expect(within(sidebar()).getByRole("button", { name: "Stop" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Start recording" })).not.toBeInTheDocument();
+
     await openRecording(user, /Alpha server/);
-    expect(screen.getByRole("button", { name: "Transcribe" })).toBeInTheDocument();
+    expect(tab(/Alpha server/)).toHaveAttribute("aria-selected", "true");
 
     await goToTab(user, "Recording");
     await user.click(screen.getByRole("button", { name: "Stop recording" }));
 
     await waitFor(() => expect(tab("Recording")).not.toBeInTheDocument());
-    expect(tab("Recordings")).toHaveAttribute("aria-selected", "true");
     expect(backend.project(recordingPath(recordingC().session_id))).toBeDefined();
-    // The finished recording is the one open now.
-    expect(await screen.findByText(/Gamma server/)).toBeInTheDocument();
+    // The tab you were on is now the finished recording; the other one stays open.
+    expect(await screen.findByRole("tab", { name: /Gamma server/ })).toHaveAttribute("aria-selected", "true");
+    expect(tab(/Alpha server/)).toBeInTheDocument();
   });
 
-  it("auto-record starts without switching tabs and keeps what you are reading open when it stops", async () => {
+  it("auto-record opens no tab and leaves what you are reading alone when it stops", async () => {
     const backend = defaultBackend();
     backend.settings.auto_record = true;
     backend.nextRecording = recordingC();
@@ -43,17 +45,22 @@ describe("recording tab", () => {
     await openRecording(user, /Alpha server/);
 
     inCall = true;
-    await waitFor(() => expect(tab("Recording")).toBeInTheDocument(), { timeout: 5000 });
-    expect(tab("Recordings")).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("button", { name: "Transcribe" })).toBeInTheDocument();
+    await waitFor(() => expect(within(sidebar()).getByRole("button", { name: "Stop" })).toBeInTheDocument(), { timeout: 5000 });
+    expect(tab("Recording")).not.toBeInTheDocument();
+    expect(tab(/Alpha server/)).toHaveAttribute("aria-selected", "true");
 
     // Leaving the call stops it.
     inCall = false;
-    await waitFor(() => expect(tab("Recording")).not.toBeInTheDocument(), { timeout: 5000 });
+    await waitFor(() => expect(within(sidebar()).getByRole("button", { name: "Start recording" })).toBeInTheDocument(), {
+      timeout: 5000,
+    });
     await settle(300);
     expect(backend.project(recordingPath(recordingC().session_id))).toBeDefined();
-    const head = screen.getByText(/Alpha server/, { selector: ".session-title *" }).closest(".session-head") as HTMLElement;
-    expect(within(head).getByText("Recording stopped and saved. It's in the recordings list.")).toBeInTheDocument();
+    expect(screen.getAllByRole("tab")).toHaveLength(1);
+    expect(tab(/Alpha server/)).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("Recording stopped and saved.")).toBeInTheDocument();
+    // The new recording is in the list.
+    expect(within(sidebar()).getAllByRole("button", { name: /Gamma server/ }).length).toBeGreaterThan(0);
     expect(backend.project(PATH_A)).toBeDefined();
   });
 });

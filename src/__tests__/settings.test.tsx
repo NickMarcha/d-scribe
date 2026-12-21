@@ -1,4 +1,4 @@
-// Settings and Session must agree on models, languages and downloads without a restart, and
+// Settings and the recording tabs must agree on models, languages and downloads without a restart, and
 // downloads must finish visibly even if you look at another tab meanwhile.
 
 import { describe, expect, it } from "vitest";
@@ -51,8 +51,8 @@ async function startModelDownloadInSettings(user: Awaited<ReturnType<typeof rend
   return call;
 }
 
-describe("settings reach the Session tab", () => {
-  it("settings changes reach the Session tab without a restart: regular model", async () => {
+describe("settings reach the recording tabs", () => {
+  it("settings changes reach the recording tabs without a restart: regular model", async () => {
     const backend = defaultBackend();
     const user = await renderApp();
 
@@ -72,7 +72,7 @@ describe("settings reach the Session tab", () => {
     expect(modelArgs(call)).not.toContain("medium.en");
   });
 
-  it("settings changes reach the Session tab without a restart: added language", async () => {
+  it("settings changes reach the recording tabs without a restart: added language", async () => {
     const backend = defaultBackend();
     const user = await renderApp();
 

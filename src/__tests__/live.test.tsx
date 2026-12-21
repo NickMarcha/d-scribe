@@ -47,7 +47,8 @@ describe("transcribe while recording", () => {
         backend.emit("recording-segment", { start_ms: start, end_ms: end, user_id: "u5", speaker_name: "Erin" });
     });
     for (const time of ["0:03", "0:11", "0:22"]) expect(await screen.findByText(time)).toBeInTheDocument();
-    expect(screen.getAllByText("Erin")).toHaveLength(3);
+    // One speaker: the name once, then each turn with its time.
+    expect(screen.getAllByText("Erin")).toHaveLength(1);
     expect(screen.getByText("0:01 of speech")).toBeInTheDocument();
   });
 

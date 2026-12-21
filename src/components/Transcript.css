@@ -1,24 +1,19 @@
+/* Fills the rest of its tab; only the body scrolls. */
 .transcript {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  margin-bottom: 16px;
 }
 
-/* Sticks under the session header; --session-head-h is set by Session. */
 .transcript-toolbar {
-  position: sticky;
-  top: calc(48px + var(--session-head-h, 0px));
-  z-index: 5;
-  background: var(--surface);
-  border-radius: var(--radius) var(--radius) 0 0;
+  flex: none;
   display: flex;
   align-items: center;
   gap: 16px;
-  min-height: 44px;
-  padding: 0 12px;
+  min-height: 40px;
+  padding: 0 16px;
   border-bottom: 1px solid var(--border);
   flex-wrap: wrap;
 }
@@ -92,28 +87,15 @@
   font-size: 13px;
 }
 
-/* No inner scroll: the transcript scrolls with the page. */
 .transcript-body {
-  min-height: 200px;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
 }
 
-/* Keep rows scrolled into view clear of the sticky header and the task bar. */
 .reader-seg,
 .editor-row {
-  scroll-margin-top: calc(48px + var(--session-head-h, 0px) + 56px);
-  scroll-margin-bottom: 80px;
-}
-
-.transcript-extra {
-  padding: 16px;
-}
-
-/* Panels shown as tabs don't need their own box. */
-.transcript-extra .stats-panel {
-  margin: 0;
-  padding: 0;
-  border: none;
-  background: transparent;
+  scroll-margin: 24px;
 }
 
 .transcript-empty {
@@ -121,25 +103,52 @@
   color: var(--text-muted);
 }
 
-/* Reader */
+/* Reader: a gutter with the speaker and time, then a column of text about 70 characters wide. */
+
+.transcript-read {
+  padding: 8px 16px 32px;
+}
+
+.reader-block,
+.reader-turn {
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 70ch);
+  justify-content: center;
+  column-gap: 16px;
+}
 
 .reader-block {
-  padding: 12px 16px;
+  padding: 10px 0;
 }
 
 .reader-block + .reader-block {
   border-top: 1px solid var(--border);
 }
 
-.reader-meta {
+/* In "Each turn", the block only stacks its turns. */
+.reader-block--turns {
+  display: block;
+}
+
+.reader-turn + .reader-turn {
+  margin-top: 4px;
+}
+
+.reader-gutter {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin-bottom: 4px;
+  flex-direction: column;
+  align-items: flex-end;
+  text-align: right;
+  min-width: 0;
+  padding-top: 2px;
 }
 
 .reader-speaker {
   font-weight: 600;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .reader-time {
@@ -152,7 +161,21 @@
   margin: 0;
   font-size: 15px;
   line-height: 1.65;
-  max-width: 72ch;
+}
+
+/* Narrow pane: name and time on one line above the text. */
+@container (max-width: 560px) {
+  .reader-block,
+  .reader-turn {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .reader-gutter {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 8px;
+    text-align: left;
+  }
 }
 
 .reader-seg {

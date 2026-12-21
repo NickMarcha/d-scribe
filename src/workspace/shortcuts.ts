@@ -1,0 +1,50 @@
+import { useEffect } from "react";
+import {
+  closeActiveTab,
+  nextTab,
+  openTab,
+  reopenClosedTab,
+  splitActive,
+  tabAt,
+  togglePanel,
+  toggleSidebar,
+} from "./store";
+import * as player from "../player";
+
+/**
+ * The window's keyboard shortcuts. Each one also has a button or menu item; this only maps keys.
+ * Undo and redo live in the transcript editor.
+ */
+export function useShortcuts() {
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      const ctrl = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+      const run = (fn: () => void) => {
+        e.preventDefault();
+        fn();
+      };
+      if (ctrl && key === "tab") return run(() => nextTab(e.shiftKey ? -1 : 1));
+      if (ctrl && e.shiftKey && key === "t") return run(reopenClosedTab);
+      if (ctrl && !e.shiftKey && !e.altKey && key === "w") return run(closeActiveTab);
+      if (ctrl && !e.altKey && /^[1-9]$/.test(e.key)) return run(() => tabAt(Number(e.key) - 1));
+      if (ctrl && e.key === "\\") return run(splitActive);
+      if (ctrl && e.altKey && key === "b") return run(togglePanel);
+      if (ctrl && !e.altKey && key === "b") return run(toggleSidebar);
+      if (ctrl && e.key === ",") return run(() => openTab({ kind: "settings" }));
+      if (e.key === " " && !ctrl && !typing(e.target)) {
+        const p = player.playerState();
+        if (p.path) return run(() => (p.playing ? player.pause() : player.play()));
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+}
+
+/** Space in a text field, or on a button, is that element's own. */
+function typing(target: EventTarget | null) {
+  const el = target as HTMLElement | null;
+  if (!el) return false;
+  return el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(el.tagName) || el.getAttribute("role") === "tab";
+}

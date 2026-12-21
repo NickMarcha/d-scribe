@@ -5,11 +5,14 @@ import "./Menu.css";
 export function Menu({
   label,
   title,
+  ariaLabel,
   align = "right",
   children,
 }: {
   label: ReactNode;
   title?: string;
+  /** Accessible name, when the label alone doesn't say what the menu is for. */
+  ariaLabel?: string;
   align?: "left" | "right";
   /** Content of the panel. Call `close` after an action to hide it. */
   children: (close: () => void) => ReactNode;
@@ -33,7 +36,7 @@ export function Menu({
 
   return (
     <div className="menu" ref={ref}>
-      <button type="button" className={open ? "active" : ""} onClick={() => setOpen(!open)} title={title} aria-expanded={open}>
+      <button type="button" className={open ? "active" : ""} onClick={() => setOpen(!open)} title={title} aria-label={ariaLabel} aria-expanded={open}>
         {label}
       </button>
       {open && <div className={`menu-panel menu-panel--${align}`}>{children(() => setOpen(false))}</div>}

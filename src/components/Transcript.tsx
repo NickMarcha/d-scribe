@@ -9,6 +9,7 @@ import {
   splitSegment,
   type TranscriptData,
 } from "./transcriptOps";
+import { setSetting, useSetting } from "../settingsStore";
 import "./Transcript.css";
 
 export interface Speaker {
@@ -36,8 +37,6 @@ interface TranscriptProps {
   retranscribingIndex: number | null;
   /** True while another transcription runs, so whisper isn't started twice. */
   retranscribeDisabled: boolean;
-  /** More tabs after Read and Edit (e.g. Stats, AI). Only shown when editable. */
-  extraViews?: { id: string; label: string; render: () => ReactNode }[];
 }
 
 export function Transcript(props: TranscriptProps) {
@@ -47,7 +46,7 @@ export function Transcript(props: TranscriptProps) {
   /** Position in `matches` of the search result being shown. */
   const [searchPos, setSearchPos] = useState(0);
   const view = editable ? mode : "read";
-  const extra = props.extraViews?.find((v) => v.id === view);
+  const layout: ReaderLayout = useSetting<ReaderLayout>("reader_layout") ?? "turns";
   const rowRefs = useRef(new Map<number, HTMLElement>());
   const bodyRef = useRef<HTMLDivElement>(null);
 
@@ -107,21 +106,24 @@ export function Transcript(props: TranscriptProps) {
             <button className={view === "edit" ? "active" : ""} onClick={() => setMode("edit")}>
               Edit
             </button>
-            {props.extraViews?.map((v) => (
-              <button key={v.id} className={view === v.id ? "active" : ""} onClick={() => setMode(v.id)}>
-                {v.label}
-              </button>
-            ))}
           </div>
         )}
-        {extra ? null : view === "read" ? (
+        {view === "read" ? (
           <ReaderSearch
             query={query}
             setQuery={setQuery}
             count={matches.length}
             position={Math.min(searchPos, Math.max(0, matches.length - 1))}
             onJump={jumpMatch}
-          />
+          >
+            <label className="transcript-model">
+              Show
+              <select value={layout} onChange={(e) => setSetting("reader_layout", e.target.value)}>
+                <option value="turns">Each turn</option>
+                <option value="grouped">Grouped</option>
+              </select>
+            </label>
+          </ReaderSearch>
         ) : (
           <div className="transcript-tools">
             <button onClick={props.onUndo} disabled={!props.canUndo} title="Ctrl+Z">
@@ -146,10 +148,8 @@ export function Transcript(props: TranscriptProps) {
         )}
       </div>
 
-      <div className="transcript-body" ref={bodyRef}>
-        {extra ? (
-          <div className="transcript-extra">{extra.render()}</div>
-        ) : data.segments.length === 0 ? (
+      <div className={`transcript-body${view === "read" ? " transcript-read" : ""}`} ref={bodyRef}>
+        {data.segments.length === 0 ? (
           <p className="transcript-empty">No segments yet.</p>
         ) : view === "read" ? (
           <Reader
@@ -159,6 +159,7 @@ export function Transcript(props: TranscriptProps) {
             setRowRef={setRowRef}
             query={query.trim()}
             currentMatch={currentMatch}
+            layout={layout}
           />
         ) : (
           <Editor {...props} setRowRef={setRowRef} />
@@ -175,7 +176,9 @@ function ReaderSearch({
   count,
   position,
   onJump,
+  children,
 }: {
+  children?: ReactNode;
   query: string;
   setQuery: (q: string) => void;
   count: number;
@@ -207,6 +210,7 @@ function ReaderSearch({
           </button>
         </>
       )}
+      {children}
     </div>
   );
 }
@@ -232,8 +236,11 @@ function highlight(text: string, query: string, current = false): ReactNode {
   return parts;
 }
 
-/** In the reader, a pause longer than this starts a new paragraph. */
+/** In the grouped view, a pause longer than this starts a new paragraph. */
 const PARAGRAPH_GAP_MS = 20_000;
+
+/** Each turn on its own line with its time, or a speaker's turns joined into paragraphs. */
+export type ReaderLayout = "turns" | "grouped";
 
 function Reader({
   data,
@@ -242,6 +249,7 @@ function Reader({
   setRowRef,
   query,
   currentMatch,
+  layout,
 }: {
   data: TranscriptData;
   activeIndex: number | null;
@@ -250,13 +258,14 @@ function Reader({
   query: string;
   /** Segment of the search result being shown; its matches stand out. */
   currentMatch: number | null;
+  layout: ReaderLayout;
 }) {
-  // Once there is text, leave out segments without any (silence, noise), so the same speaker's
-  // lines join up. Before transcription, show each turn once.
+  // Once there is text, leave out segments without any (silence, noise).
   const hasText = data.texts.some((t) => t?.trim());
   const blocks = useMemo(() => {
     const keep = data.segments.map((_, i) => i).filter((i) => !hasText || (data.texts[i] ?? "").trim());
     const grouped = groupBlocks(keep.map((i) => data.segments[i])).map((b) => ({ ...b, indices: b.indices.map((j) => keep[j]) }));
+    if (layout === "turns") return grouped;
     // Start a new paragraph after a long pause, so a speaker's lines don't run together for minutes.
     return grouped.flatMap((b) => {
       const parts = [{ ...b, indices: [b.indices[0]] }];
@@ -268,37 +277,70 @@ function Reader({
       }
       return parts;
     });
-  }, [data.segments, data.texts, hasText]);
+  }, [data.segments, data.texts, hasText, layout]);
+
+  const segment = (i: number) => {
+    const text = (data.texts[i] ?? "").trim();
+    const seg = data.segments[i];
+    return (
+      <span
+        key={i}
+        ref={setRowRef(i)}
+        className={`reader-seg${activeIndex === i ? " active" : ""}${text ? "" : " empty"}`}
+        onClick={() => onSeek(i)}
+        title={`${formatMs(seg.start_ms)} to ${formatMs(seg.end_ms)}`}
+      >
+        {text ? highlight(text, query, i === currentMatch) : `${formatMs(seg.end_ms - seg.start_ms)} of speech`}{" "}
+      </span>
+    );
+  };
+
   return (
     <>
       {!hasText && <p className="transcript-empty">Not transcribed yet. Pick a language and click Transcribe.</p>}
+      {layout === "turns" ? (
+        <TurnBlocks blocks={blocks} startOf={(i) => data.segments[i].start_ms} line={segment} />
+      ) : (
+        blocks.map((block) => (
+          <section key={block.indices[0]} className="reader-block">
+            <div className="reader-gutter">
+              <span className="reader-speaker">{block.speaker}</span>
+              <span className="reader-time">{formatMs(block.startMs)}</span>
+            </div>
+            <p className="reader-text">{block.indices.map(segment)}</p>
+          </section>
+        ))
+      )}
+    </>
+  );
+}
+
+/**
+ * Every turn on its own line with its time; the speaker's name once per run of their turns.
+ * Used by the reader's "Each turn" view and by the recording in progress.
+ */
+export function TurnBlocks({
+  blocks,
+  startOf,
+  line,
+}: {
+  blocks: { speaker: string; indices: number[] }[];
+  startOf: (i: number) => number;
+  line: (i: number) => ReactNode;
+}) {
+  return (
+    <>
       {blocks.map((block) => (
-        <section key={block.indices[0]} className="reader-block">
-          <div className="reader-meta">
-            <span className="reader-speaker">{block.speaker}</span>
-            <span className="reader-time">{formatMs(block.startMs)}</span>
-          </div>
-          <p className="reader-text">
-            {!hasText && (
-              <span ref={setRowRef(block.indices[0])} className="reader-seg empty" onClick={() => onSeek(block.indices[0])}>
-                {formatMs(block.indices.reduce((sum, i) => sum + data.segments[i].end_ms - data.segments[i].start_ms, 0))} of speech
-              </span>
-            )}
-            {hasText && block.indices.map((i) => {
-              const text = (data.texts[i] ?? "").trim();
-              return (
-                <span
-                  key={i}
-                  ref={setRowRef(i)}
-                  className={`reader-seg${activeIndex === i ? " active" : ""}${text ? "" : " empty"}`}
-                  onClick={() => onSeek(i)}
-                  title={`${formatMs(data.segments[i].start_ms)} to ${formatMs(data.segments[i].end_ms)}`}
-                >
-                  {highlight(text, query, i === currentMatch)}{" "}
-                </span>
-              );
-            })}
-          </p>
+        <section key={block.indices[0]} className="reader-block reader-block--turns">
+          {block.indices.map((i, n) => (
+            <div key={i} className="reader-turn">
+              <div className="reader-gutter">
+                {n === 0 && <span className="reader-speaker">{block.speaker}</span>}
+                <span className="reader-time">{formatMs(startOf(i))}</span>
+              </div>
+              <p className="reader-text">{line(i)}</p>
+            </div>
+          ))}
         </section>
       ))}
     </>

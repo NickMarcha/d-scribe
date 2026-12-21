@@ -1,0 +1,144 @@
+/* Tabs in split panes. The pane library renders the structure unstyled; this is the whole look. */
+
+.panes {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  background: var(--bg);
+}
+
+.panes [data-tabset] {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface);
+}
+
+.panes [data-tabset-header] {
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  height: 37px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.panes [data-tab-list] {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.pane-tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 240px;
+  padding: 0 6px 0 12px;
+  border-right: 1px solid var(--border);
+  border-bottom: 2px solid transparent;
+  color: var(--text-muted);
+  cursor: default;
+  user-select: none;
+  font-size: 13px;
+}
+
+.pane-tab:hover {
+  color: var(--text);
+}
+
+.pane-tab[data-tab-selected] {
+  background: var(--surface);
+  color: var(--text);
+}
+
+/* Only the focused pane's selected tab gets the accent line. */
+.panes [data-tabset-active] .pane-tab[data-tab-selected] {
+  border-bottom-color: var(--accent);
+}
+
+.pane-tab[data-tab-dragging] {
+  opacity: 0.5;
+}
+
+.pane-tab-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pane-tab-close,
+.pane-tab-close:hover:not(:disabled) {
+  padding: 0 4px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  line-height: 1;
+  font-size: 15px;
+  visibility: hidden;
+}
+
+.pane-tab:hover .pane-tab-close,
+.pane-tab[data-tab-selected] .pane-tab-close {
+  visibility: visible;
+}
+
+.pane-tab-close:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+
+.panes [data-tab-panels] {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+
+.panes [data-tab-content] {
+  position: absolute;
+  inset: 0;
+}
+
+.panes [data-separator] {
+  flex: none;
+  background: var(--border);
+}
+
+.pane-separator {
+  width: 1px;
+  height: 1px;
+  align-self: stretch;
+}
+
+.pane-separator:hover,
+.pane-separator[data-separator-state="drag"] {
+  background: var(--accent);
+}
+
+.panes [data-drop-indicator] {
+  background: var(--accent-soft);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  pointer-events: none;
+}
+
+.panes [data-drag-preview] {
+  padding: 4px 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+  font-size: 13px;
+}
+
+.panes-empty {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+}

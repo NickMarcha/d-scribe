@@ -31,10 +31,12 @@ export interface RecorderState {
   live: LiveState;
   /** The language transcribed in while recording. */
   slot: LanguageSlot | null;
+  /** When it started (Date.now()), for the time shown in the sidebar. */
+  startedAt: number;
 }
 
 const OFF: LiveState = { on: false, starting: false, waiting: 0, behindMs: 0, error: null };
-const IDLE: RecorderState = { recording: false, startedBy: null, segments: [], texts: {}, live: OFF, slot: null };
+const IDLE: RecorderState = { recording: false, startedBy: null, segments: [], texts: {}, live: OFF, slot: null, startedAt: 0 };
 
 const recorder = createStore<RecorderState>(IDLE);
 export const useRecorder = recorder.use;
@@ -77,7 +79,7 @@ export async function startRecording(opts: { slot: LanguageSlot | undefined; sta
     const message = String(e);
     return { code: message.startsWith("Not connected to Discord") ? "discord" : "start", message };
   }
-  recorder.set({ ...IDLE, recording: true, startedBy: opts.startedBy, slot: opts.slot ?? null });
+  recorder.set({ ...IDLE, recording: true, startedBy: opts.startedBy, slot: opts.slot ?? null, startedAt: Date.now() });
   setStatus("");
   if (opts.slot && (await getSetting<boolean>("transcribe_while_recording"))) {
     const blocker = await setLive(true);

@@ -1,213 +1,185 @@
-import { useState, useEffect } from "react";
-import { Settings } from "./components/Settings";
-import { Session } from "./components/Session";
-import { UpdateCheck, UpdateNotice, useUpdater } from "./components/UpdateNotice";
-import { TaskBar } from "./components/TaskBar";
-import { useRecorder } from "./recorder";
-import { useSettingsRequests } from "./navigation";
+import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { getVersion } from "@tauri-apps/api/app";
+import { listen } from "@tauri-apps/api/event";
+import { Group, Panel, Separator, useDefaultLayout } from "react-resizable-panels";
+import { TopBar } from "./components/TopBar";
+import { Sidebar } from "./components/Sidebar";
+import { DetailPanel } from "./components/DetailPanel";
+import { PlayerBar } from "./components/PlayerBar";
+import { TaskBar } from "./components/TaskBar";
+import { DeleteDialog } from "./components/DeleteDialog";
+import { useUpdater } from "./components/UpdateNotice";
+import { Panes } from "./workspace/Panes";
+import { useShortcuts } from "./workspace/shortcuts";
+import {
+  activeRef,
+  closeOverlay,
+  isOpen,
+  setNarrow,
+  loadWorkspace,
+  onTabClosed,
+  openTab,
+  replaceLiveTab,
+  saveWorkspace,
+  useWorkspace,
+} from "./workspace/store";
+import { isRecording, onStopped, stopRecording, useRecorderEvents } from "./recorder";
+import { closeDoc, flushAll, listenForBackendChanges, setSaveErrorHandler } from "./recordings/docs";
+import { refreshRecordings } from "./recordings/list";
+import { useSettingsRequests } from "./navigation";
+import { setStatus, useStatus } from "./status";
+import * as player from "./player";
 import "./App.css";
 
-type Tab = "recordings" | "recording" | "settings";
-type DiscordState = "InVoice" | "Idle" | "Disconnected";
-
+/**
+ * The main window: top bar; recordings on the left, tabs in split panes in the middle, details
+ * for the active tab on the right; the player, the status line and running tasks at the bottom.
+ */
 function App() {
-  const [activeTab, setActiveTab] = useState<Tab>("recordings");
-  /** A recording is in progress; its tab shows only then. */
-  const { recording, startedBy } = useRecorder();
-  const [appDataDir, setAppDataDir] = useState<string>("");
-  const [logFilePath, setLogFilePath] = useState<string>("");
-  const [version, setVersion] = useState<string>("");
   const updater = useUpdater();
-  const [discordState, setDiscordState] = useState<DiscordState | null>(null);
-  const [discordRunning, setDiscordRunning] = useState<boolean>(false);
-  const [channelInfo, setChannelInfo] = useState<{
-    guild_name?: string;
-    channel_name?: string;
-    self_username?: string;
-  } | null>(null);
+  const ws = useWorkspace();
+  const [ready, setReady] = useState(false);
+
+  useRecorderEvents();
+  useShortcuts();
+  useAppEvents();
+  useNarrowWindow();
+
+  useEffect(() => {
+    (async () => {
+      await refreshRecordings();
+      const known = new Set(
+        (await invoke<{ path: string }[]>("list_projects_with_meta_command").catch(() => [])).map((p) => p.path),
+      );
+      await loadWorkspace((ref) => (ref.kind === "recording" ? known.has(ref.path) : ref.kind === "settings"));
+      setReady(true);
+    })();
+  }, []);
 
   // "Open Settings" from a notice somewhere.
   const settingsRequests = useSettingsRequests();
   useEffect(() => {
-    if (settingsRequests > 0) {
-      setActiveTab("settings");
-      loadPaths();
-    }
+    if (settingsRequests > 0) openTab({ kind: "settings" });
   }, [settingsRequests]);
 
-  // Show a recording you started; auto-record starts quietly. Leave its tab when it stops.
-  useEffect(() => {
-    if (recording && startedBy === "you") setActiveTab("recording");
-    if (!recording) setActiveTab((tab) => (tab === "recording" ? "recordings" : tab));
-  }, [recording, startedBy]);
-
-  useEffect(() => {
-    async function checkConnection() {
-      try {
-        const result = await invoke<{
-          state: DiscordState;
-          discord_running: boolean;
-        }>("discord_rpc_connection_state");
-        setDiscordState(result.state);
-        setDiscordRunning(result.discord_running);
-        if (result.state === "InVoice") {
-          const info = await invoke<{
-            guild_name?: string;
-            channel_name?: string;
-            self_username?: string;
-          } | null>("get_channel_info_command");
-          setChannelInfo(info ?? null);
-        } else {
-          setChannelInfo(null);
-        }
-      } catch {
-        setDiscordState("Disconnected");
-        setDiscordRunning(false);
-        setChannelInfo(null);
-      }
-    }
-    checkConnection();
-    const interval = setInterval(checkConnection, 3000);
-    return () => clearInterval(interval);
-  }, []);
-
-  async function loadPaths() {
-    try {
-      const dir = await invoke<string>("get_app_data_dir");
-      setAppDataDir(dir);
-      const logPath = await invoke<string>("get_log_file_path");
-      setLogFilePath(logPath);
-      setVersion(await getVersion());
-    } catch (e) {
-      console.error("Failed to get paths:", e);
-    }
-  }
-
-  const statusClass =
-    discordState === "InVoice" ? "in-voice" : discordState === "Idle" ? "idle" : "disconnected";
+  const showSidebar = ws.sidebarOpen && !ws.narrow;
+  const showDetails = ws.panelOpen && !ws.narrow && hasDetails();
+  const shell = useDefaultLayout({
+    id: "d-scribe-shell",
+    panelIds: ["sidebar", "main", "details"].filter((id) => (id !== "sidebar" || showSidebar) && (id !== "details" || showDetails)),
+    storage: localStorage,
+  });
 
   return (
     <div className="app">
-      <header className="app-toolbar">
-        <span className="app-name">d-scribe</span>
-        <nav className="tabs" role="tablist">
-          <button
-            role="tab"
-            aria-selected={activeTab === "recordings"}
-            className={activeTab === "recordings" ? "active" : ""}
-            onClick={() => setActiveTab("recordings")}
-          >
-            Recordings
-          </button>
-          {recording && (
-            <button
-              role="tab"
-              aria-selected={activeTab === "recording"}
-              className={activeTab === "recording" ? "active" : ""}
-              onClick={() => setActiveTab("recording")}
-            >
-              <span className="recording-indicator" aria-hidden="true">
-                ●
-              </span>{" "}
-              Recording
-            </button>
-          )}
-          <button
-            role="tab"
-            aria-selected={activeTab === "settings"}
-            className={activeTab === "settings" ? "active" : ""}
-            onClick={() => {
-              setActiveTab("settings");
-              loadPaths();
-            }}
-          >
-            Settings
-          </button>
-        </nav>
-        <div className="toolbar-right">
-          <UpdateNotice updater={updater} />
-          <div
-            className={`discord-status discord-status--${statusClass}`}
-            title={
-              discordState === "InVoice"
-                ? undefined
-                : discordState === "Idle"
-                  ? "Connected to Discord, not in a voice channel"
-                  : discordRunning
-                    ? "Not connected. Connect in Settings."
-                    : "Start Discord to connect."
-            }
-          >
-            Discord:{" "}
-            {discordState === "InVoice"
-              ? "in voice"
-              : discordState === "Idle"
-                ? "idle"
-                : discordRunning
-                  ? "disconnected"
-                  : "not running"}
-            {discordState === "InVoice" && channelInfo && (
-              <div className="discord-status-details">
-                {channelInfo.self_username && (
-                  <div className="discord-status-row">
-                    <span className="discord-status-key">User</span>
-                    <span>{channelInfo.self_username}</span>
-                  </div>
-                )}
-                {channelInfo.guild_name && (
-                  <div className="discord-status-row">
-                    <span className="discord-status-key">Server</span>
-                    <span>{channelInfo.guild_name}</span>
-                  </div>
-                )}
-                {channelInfo.channel_name && (
-                  <div className="discord-status-row">
-                    <span className="discord-status-key">Channel</span>
-                    <span>{channelInfo.channel_name}</span>
-                  </div>
-                )}
-                {!channelInfo.guild_name && channelInfo.channel_name && (
-                  <div className="discord-status-hint">DM or group call</div>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      </header>
-
-      <div className="tab-content">
-        {/* Session stays mounted so an open recording and the one in progress survive a visit to Settings. */}
-        <div hidden={activeTab === "settings"}>
-          <Session view={activeTab === "recording" ? "recording" : "recordings"} />
-        </div>
-        {activeTab === "settings" && (
+      <TopBar updater={updater} />
+      <Group className="shell" orientation="horizontal" {...shell}>
+        {showSidebar && (
           <>
-            <Settings />
-            {appDataDir && (
-              <p className="paths-hint">
-                {version && (
-                  <>
-                    Version {version} <UpdateCheck updater={updater} />
-                    <br />
-                  </>
-                )}
-                Data folder: <code>{appDataDir}</code>
-                {logFilePath && (
-                  <>
-                    <br />
-                    Log file: <code>{logFilePath}</code>
-                  </>
-                )}
-              </p>
-            )}
+            <Panel id="sidebar" defaultSize="300px" minSize="240px" maxSize="420px" className="shell-sidebar">
+              <Sidebar />
+            </Panel>
+            <Separator className="shell-separator" />
           </>
         )}
-      </div>
-      <TaskBar />
+        <Panel id="main" minSize="320px" className="shell-main">
+          {ready && ws.layout && <Panes updater={updater} />}
+        </Panel>
+        {showDetails && (
+          <>
+            <Separator className="shell-separator" />
+            <Panel id="details" defaultSize="300px" minSize="260px" maxSize="420px" className="shell-details">
+              <DetailPanel />
+            </Panel>
+          </>
+        )}
+      </Group>
+      {ws.overlay && (
+        <div className="overlay-backdrop" onClick={closeOverlay}>
+          <div className={`overlay overlay--${ws.overlay}`} onClick={(e) => e.stopPropagation()}>
+            {ws.overlay === "sidebar" ? <Sidebar /> : hasDetails() ? <DetailPanel /> : <p className="tab-message">Open a recording to see its stats and AI prompts.</p>}
+          </div>
+        </div>
+      )}
+      <BottomBar />
+      <DeleteDialog />
     </div>
   );
+}
+
+/** Under 900 px of window width the side columns leave the row (see `setNarrow`). */
+function useNarrowWindow() {
+  useEffect(() => {
+    const query = window.matchMedia?.("(max-width: 899px)");
+    if (!query) return;
+    const update = () => setNarrow(query.matches);
+    update();
+    query.addEventListener("change", update);
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && closeOverlay();
+    window.addEventListener("keydown", onKey);
+    return () => {
+      query.removeEventListener("change", update);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, []);
+}
+
+/** The right panel has something to show: the active tab is an open recording. */
+function hasDetails() {
+  const ref = activeRef();
+  return ref?.kind === "recording";
+}
+
+function BottomBar() {
+  const status = useStatus();
+  return (
+    <footer className="bottom-bar">
+      <PlayerBar />
+      {status && (
+        <p className="status-line" role="status" title={status}>
+          {status}
+        </p>
+      )}
+      <TaskBar />
+    </footer>
+  );
+}
+
+/** Backend events and what happens when a recording stops, a tab closes or the app quits. */
+function useAppEvents() {
+  useEffect(() => {
+    const unlisten = [
+      listenForBackendChanges(),
+      // Quit from the tray while recording: stop and save first, then exit.
+      listen("quit-requested", async () => {
+        if (isRecording()) await stopRecording();
+        await flushAll();
+        await saveWorkspace().catch(() => {});
+        await invoke("exit_app");
+      }),
+    ];
+    setSaveErrorHandler((e) => setStatus(`Auto-save failed: ${e}`));
+
+    // The live tab becomes the saved recording; with no live tab open, nothing opens.
+    const offStopped = onStopped((stopped) => {
+      replaceLiveTab(stopped.path);
+      setStatus("Recording stopped and saved.");
+      refreshRecordings();
+    });
+
+    // A closed recording is saved and let go, and stops playing.
+    const offClosed = onTabClosed((ref) => {
+      if (ref.kind !== "recording" || isOpen(ref)) return;
+      player.unload(ref.path);
+      closeDoc(ref.path).catch((e) => setStatus(`Auto-save failed: ${e}`));
+    });
+
+    return () => {
+      unlisten.forEach((u) => u.then((fn) => fn()));
+      offStopped();
+      offClosed();
+    };
+  }, []);
 }
 
 export default App;

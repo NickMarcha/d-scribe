@@ -156,56 +156,28 @@ button.active:hover:not(:disabled) {
   border-color: var(--accent-hover);
 }
 
-/* App shell */
+/* App shell: top bar, three columns, bottom bar. Only the columns' insides scroll. */
 
 .app {
-  min-height: 100vh;
+  height: 100vh;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 
 .app-toolbar {
-  position: sticky;
-  top: 0;
-  z-index: 100;
-  height: 48px;
+  flex: none;
+  height: 44px;
   display: flex;
   align-items: center;
-  gap: 24px;
-  padding: 0 24px;
+  gap: 12px;
+  padding: 0 12px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
 
 .app-name {
   font-weight: 600;
-}
-
-.tabs {
-  display: flex;
-  align-self: stretch;
-  gap: 4px;
-}
-
-.tabs button {
-  border: none;
-  border-bottom: 2px solid transparent;
-  border-radius: 0;
-  background: transparent;
-  color: var(--text-muted);
-  padding: 0 8px;
-}
-
-.tabs button:hover:not(:disabled) {
-  background: transparent;
-  color: var(--text);
-}
-
-.tabs button.active,
-.tabs button.active:hover:not(:disabled) {
-  background: transparent;
-  color: var(--text);
-  border-bottom-color: var(--accent);
 }
 
 .toolbar-right {
@@ -215,10 +187,280 @@ button.active:hover:not(:disabled) {
   gap: 16px;
 }
 
-.tab-content {
-  width: 100%;
-  max-width: 960px;
+.toolbar-toggle {
+  font-size: 13px;
+  padding: 4px 10px;
+}
+
+/* On: a quiet pressed look, not the filled accent of a primary button. */
+.toolbar-toggle.active,
+.toolbar-toggle.active:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: var(--border-strong);
+  color: var(--accent-text);
+}
+
+.shell {
+  flex: 1;
+  min-height: 0;
+}
+
+.shell-sidebar,
+.shell-details {
+  background: var(--surface);
+}
+
+.shell-main {
+  min-width: 0;
+  display: flex;
+}
+
+.shell-separator {
+  flex: none;
+  width: 1px;
+  background: var(--border);
+  position: relative;
+}
+
+/* A wider hit area than the 1px line. */
+.shell-separator::after {
+  content: "";
+  position: absolute;
+  inset: 0 -3px;
+}
+
+.shell-separator:hover,
+.shell-separator[data-separator-state="drag"] {
+  background: var(--accent);
+}
+
+/* Sidebar */
+
+.sidebar {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.recorder-card {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.recorder-card-row {
+  display: flex;
+  gap: 8px;
+}
+
+.recorder-card-row select {
+  flex: 1;
+  min-width: 0;
+}
+
+.recorder-card--on {
+  flex-direction: row;
+  align-items: center;
+}
+
+.recorder-card-open,
+.recorder-card-open:hover:not(:disabled) {
+  flex: 1;
+  text-align: left;
+  background: transparent;
+  border-color: transparent;
+  padding: 4px 0;
+}
+
+.recorder-card-open:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.recorder-card-time {
+  margin-left: 6px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.sidebar-section-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px 6px;
+}
+
+.sidebar-section-head h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.sidebar-section-head .menu > button {
+  padding: 0 8px;
+  font-size: 13px;
+}
+
+.sidebar-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 12px 12px;
+}
+
+/* Right panel */
+
+.detail-panel {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.detail-tabs {
+  flex: none;
+  display: flex;
+  gap: 4px;
+  height: 37px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.detail-tabs button,
+.detail-tabs button:hover:not(:disabled),
+.detail-tabs button.active,
+.detail-tabs button.active:hover:not(:disabled) {
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  padding: 0 8px;
+  color: var(--text-muted);
+}
+
+.detail-tabs button.active,
+.detail-tabs button.active:hover:not(:disabled) {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+
+.detail-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+}
+
+.detail-body .stats-panel {
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+
+/* Narrow window: the sidebar or the panel over the panes. */
+.overlay-backdrop {
+  position: fixed;
+  inset: 44px 0 0 0;
+  z-index: 50;
+  background: var(--overlay);
+}
+
+.overlay {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: min(340px, 90vw);
+  background: var(--surface);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+}
+
+.overlay--sidebar {
+  left: 0;
+  border-right: 1px solid var(--border);
+}
+
+.overlay--details {
+  right: 0;
+  border-left: 1px solid var(--border);
+}
+
+/* Bottom bar: player, status, tasks */
+
+.bottom-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 44px;
+  padding: 6px 12px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+
+.player-bar {
+  flex: 1 1 50%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.player-bar .playback-bar {
+  flex: 1;
+  min-width: 0;
+}
+
+.player-title {
+  max-width: 240px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.status-line {
+  flex: 1 1 30%;
+  min-width: 0;
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A tab's own page: header on top, the rest scrolls. Narrow panes fold the transcript gutter. */
+.tab-page {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  container-type: inline-size;
+}
+
+.tab-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.tab-message {
   padding: 24px;
+  color: var(--text-muted);
+}
+
+.settings-tab {
+  padding: 24px;
+}
+
+.settings-tab > * {
+  max-width: 960px;
 }
 
 .paths-hint {

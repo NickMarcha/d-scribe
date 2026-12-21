@@ -26,21 +26,38 @@ export async function settle(ms = 1200) {
   }
 }
 
+/**
+ * "Settings": opens or focuses the Settings tab. "Recording": the tab of the recording in
+ * progress. "Recordings": back to the open recording (the first recording tab).
+ */
 export async function goToTab(user: User, tab: "Recordings" | "Recording" | "Settings") {
-  await user.click(screen.getByRole("tab", { name: tab }));
+  if (tab === "Settings") {
+    const open = screen.queryByRole("tab", { name: "Settings" });
+    await user.click(open ?? screen.getByRole("button", { name: "Settings" }));
+    return;
+  }
+  if (tab === "Recording") {
+    await user.click(screen.getByRole("tab", { name: "Recording" }));
+    return;
+  }
+  const recordingTab = screen.queryAllByRole("tab").find((t) => !["Settings", "Recording"].includes(t.getAttribute("aria-label") ?? ""));
+  if (recordingTab) await user.click(recordingTab);
 }
 
-/** From the recordings list, opens the recording whose row mentions `place` (e.g. "Alpha server"). */
+/** Opens the recording whose row in the sidebar mentions `place` (e.g. "Alpha server") in a tab. */
 export async function openRecording(user: User, place: RegExp | string) {
   const name = typeof place === "string" ? new RegExp(place) : place;
-  await user.click(await screen.findByRole("button", { name }));
-  await screen.findByRole("button", { name: "Recordings" });
+  const list = screen.getByRole("complementary", { name: "Recordings" });
+  const rows = await within(list).findAllByRole("button", { name });
+  await user.click(rows.find((b) => !b.getAttribute("aria-label")?.startsWith("Options for"))!);
+  await screen.findByRole("button", { name: "Transcribe" });
 }
 
-/** From an open recording, goes back to the list. */
+/** Closes the active tab (Ctrl+W), like leaving the recording. */
 export async function backToList(user: User) {
-  await user.click(screen.getByRole("button", { name: "Recordings" }));
-  await screen.findByRole("heading", { name: "Recordings" });
+  const before = screen.queryAllByRole("tab").length;
+  await user.keyboard("{Control>}w{/Control}");
+  await waitFor(() => expect(screen.queryAllByRole("tab").length).toBeLessThan(before));
 }
 
 export async function clickTranscribe(user: User) {

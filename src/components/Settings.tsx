@@ -2,7 +2,6 @@ import { useState, useEffect } from "react";
 import { DEFAULT_LANGUAGE_SLOTS, type LanguageSlot } from "../types";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl, openPath } from "@tauri-apps/plugin-opener";
-import { ask } from "@tauri-apps/plugin-dialog";
 import { enable as enableAutostart, disable as disableAutostart, isEnabled as isAutostartEnabled } from "@tauri-apps/plugin-autostart";
 import { AiSettings } from "./AiSettings";
 import { EngineSettings } from "./EngineSettings";
@@ -12,6 +11,7 @@ import { clearDownloadError, downloadModel, refreshInstalledModels, useDownloadE
 import { setSetting, settingsStore } from "../settingsStore";
 import { formatSize } from "./RecordingsOverview";
 import { useDebouncedSave } from "../useDebouncedSave";
+import { setAutoRecord, setAutoTranscribe, useAutoRecord, useAutoTranscribe } from "../automation";
 import "./Settings.css";
 
 /** The d-scribe Discord app. Used when the Client ID field is empty. Only its App Testers can connect. */
@@ -52,8 +52,8 @@ export function Settings() {
   const [clientId, setClientId] = useState("");
   const [segmentMergeBufferMs, setSegmentMergeBufferMs] = useState(1000);
   const [recentRetentionDays, setRecentRetentionDays] = useState(10);
-  const [autoRecord, setAutoRecord] = useState(false);
-  const [transcribeWhileRecording, setTranscribeWhileRecording] = useState(false);
+  const autoRecord = useAutoRecord();
+  const transcribeWhileRecording = useAutoTranscribe();
   const [startAtLogin, setStartAtLogin] = useState(false);
   const [recentMaxGb, setRecentMaxGb] = useState(20);
   const [recordingsDir, setRecordingsDir] = useState("");
@@ -145,8 +145,6 @@ export function Settings() {
       setClientId(cid || "");
       setSegmentMergeBufferMs(buffer ?? 1000);
       setRecentRetentionDays(retention ?? 10);
-      setAutoRecord((await store.get<boolean>("auto_record")) ?? false);
-      setTranscribeWhileRecording((await store.get<boolean>("transcribe_while_recording")) ?? false);
       setStartAtLogin(await isAutostartEnabled().catch(() => false));
       setRecentMaxGb((await store.get<number>("recent_max_gb")) ?? 20);
       setRecordingsDir(await invoke<string>("get_recordings_dir").catch(() => ""));
@@ -188,8 +186,6 @@ export function Settings() {
         await setSetting("client_id", clientId);
         await setSetting("segment_merge_buffer_ms", segmentMergeBufferMs);
         await setSetting("recent_retention_days", recentRetentionDays);
-        await setSetting("auto_record", autoRecord);
-        await setSetting("transcribe_while_recording", transcribeWhileRecording);
         await setSetting("recent_max_gb", recentMaxGb);
         await setSetting("remote_sources", remoteSources);
         await setSetting("model_registry", modelRegistry);
@@ -198,7 +194,7 @@ export function Settings() {
         setStatus(`Could not save settings: ${e}`);
       }
     },
-    [clientId, segmentMergeBufferMs, recentRetentionDays, autoRecord, transcribeWhileRecording, recentMaxGb, remoteSources, modelRegistry, languageSlots],
+    [clientId, segmentMergeBufferMs, recentRetentionDays, recentMaxGb, remoteSources, modelRegistry, languageSlots],
     loaded,
   );
 
@@ -465,20 +461,7 @@ export function Settings() {
                   <input
                     type="checkbox"
                     checked={autoRecord}
-                    onChange={async (e) => {
-                      const on = e.target.checked;
-                      if (
-                        on &&
-                        !(await ask(
-                          "d-scribe will record every call you join with someone else, without asking each time.\n\n" +
-                            "Rules for recording calls differ between countries. Check what applies where you and the " +
-                            "people you talk to live, and let them know you record, for example for meeting notes.",
-                          { title: "Record calls automatically?", kind: "warning", okLabel: "Turn on", cancelLabel: "Cancel" },
-                        ))
-                      )
-                        return;
-                      setAutoRecord(on);
-                    }}
+                    onChange={(e) => setAutoRecord(e.target.checked)}
                   />
                   Record automatically
                 </label>
@@ -492,7 +475,7 @@ export function Settings() {
                   <input
                     type="checkbox"
                     checked={transcribeWhileRecording}
-                    onChange={(e) => setTranscribeWhileRecording(e.target.checked)}
+                    onChange={(e) => setAutoTranscribe(e.target.checked)}
                   />
                   Transcribe while recording
                 </label>

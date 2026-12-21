@@ -94,7 +94,7 @@ describe("baseline", () => {
     expect(await screen.findByText(/Network unreachable while fetching large-v3/)).toBeVisible();
   });
 
-  it("settings saved before startup are used by Session", async () => {
+  it("settings saved before startup are used by the recording tabs", async () => {
     const backend = defaultBackend({
       settings: baseSettings({
         language_slots: [
