@@ -225,6 +225,14 @@ button.active:hover:not(:disabled) {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  box-sizing: border-box;
+  /* The windows have no system frame, so draw an edge to tell them apart when they overlap. */
+  border: 1px solid var(--border-strong);
+}
+
+/* Maximized, the edge would only take space. */
+:root[data-maximized] .app {
+  border: none;
 }
 
 .icon-button {
