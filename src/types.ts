@@ -37,6 +37,20 @@ export interface SessionState {
   ai_outputs?: AiOutput[];
   /** The model that transcribed it while recording, until it's transcribed again in full. */
   live_model?: string | null;
+  /** Joins, leaves and mute changes, oldest first. */
+  events?: CallEvent[];
+}
+
+/** Something that happened in the call, on the recording's clock. `voice` carries the mute flags. */
+export interface CallEvent {
+  at_ms: number;
+  user_id: string;
+  kind: "join" | "leave" | "voice";
+  self_mute?: boolean;
+  self_deaf?: boolean;
+  mute?: boolean;
+  deaf?: boolean;
+  suppress?: boolean;
 }
 
 /** Text for the segment with this start and end time. */

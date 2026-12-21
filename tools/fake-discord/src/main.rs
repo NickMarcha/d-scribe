@@ -26,6 +26,7 @@ const HELP: &str = "Commands:
   leave                     leave the voice channel
   add ID NAME               someone joins
   remove ID                 someone leaves
+  mute ID | unmute ID       someone (or you, by your id) mutes or unmutes themselves
   speak ID [SECONDS]        someone talks (default 2 s)
   say ID FILE.wav           someone talks, playing a WAV clip
   close                     Discord closes every connection
@@ -182,6 +183,13 @@ async fn console(fake: Arc<FakeDiscord>) {
                 member: Member { id: id.to_string(), username: name.join(" "), nick: None, avatar: None },
             }),
             ["remove", id] => fake.apply(Action::RemoveMember { id: id.to_string() }),
+            [cmd @ ("mute" | "unmute"), id] => fake.apply(Action::Voice {
+                user: id.to_string(),
+                self_mute: *cmd == "mute",
+                self_deaf: false,
+                mute: false,
+                deaf: false,
+            }),
             ["speak", id] => fake.apply(Action::Speak { user: id.to_string(), seconds: None, wav: None }),
             ["speak", id, secs] => match secs.parse::<f64>() {
                 Ok(s) => fake.apply(Action::Speak { user: id.to_string(), seconds: Some(s), wav: None }),

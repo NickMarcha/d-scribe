@@ -99,6 +99,18 @@ pub enum Action {
     AddMember { member: Member },
     /// Someone leaves your channel.
     RemoveMember { id: String },
+    /// Someone (or you) mutes, deafens or undoes it. Flags left out are false.
+    Voice {
+        user: String,
+        #[serde(default)]
+        self_mute: bool,
+        #[serde(default)]
+        self_deaf: bool,
+        #[serde(default)]
+        mute: bool,
+        #[serde(default)]
+        deaf: bool,
+    },
     /// Someone talks: SPEAKING_START, then SPEAKING_STOP after `seconds`, or after the length of
     /// `wav` (played on the default output device). Neither: 2 seconds.
     Speak {

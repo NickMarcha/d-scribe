@@ -203,6 +203,7 @@ fn start_recording(
         self_user_id.clone(),
         user_labels,
         channel_info.participants,
+        channel_info.voice,
         segment_merge_buffer_ms.unwrap_or(1000),
         session_id,
     );
@@ -246,6 +247,7 @@ fn spawn_segment_tick(app: tauri::AppHandle) {
             interval.tick().await;
             flush_pending_if_elapsed();
             if let Some(info) = get_channel_info() {
+                session::observe_voice(&info.channel_id, &info.voice);
                 let joined = session::merge_participants(&info.channel_id, &info.participants, &info.user_labels);
                 people::seen(&app, &joined, info.guild_id.as_deref(), info.self_user_id.as_deref());
                 images::fetch_avatars(&app, &joined);

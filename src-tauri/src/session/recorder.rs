@@ -14,6 +14,68 @@ pub struct SessionSegment {
     pub speaker_name: Option<String>,
 }
 
+/// Someone's mute and deafen state in Discord, from their voice state.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VoiceFlags {
+    #[serde(default)]
+    pub self_mute: bool,
+    #[serde(default)]
+    pub self_deaf: bool,
+    /// Muted or deafened by the server.
+    #[serde(default)]
+    pub mute: bool,
+    #[serde(default)]
+    pub deaf: bool,
+    /// Can't speak in a stage channel.
+    #[serde(default)]
+    pub suppress: bool,
+}
+
+/// What happened in the call, on the recording's clock.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CallEvent {
+    pub at_ms: u64,
+    pub user_id: String,
+    #[serde(flatten)]
+    pub kind: CallEventKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CallEventKind {
+    Join,
+    Leave,
+    /// Their mute and deafen state changed (or was already set when the recording started).
+    Voice(VoiceFlags),
+}
+
+/// The changes between two views of who is in the call.
+pub fn voice_changes(
+    before: &HashMap<String, VoiceFlags>,
+    after: &HashMap<String, VoiceFlags>,
+    at_ms: u64,
+) -> Vec<CallEvent> {
+    let mut events = Vec::new();
+    let event = |user_id: &str, kind| CallEvent { at_ms, user_id: user_id.to_string(), kind };
+    let mut ids: Vec<&String> = before.keys().chain(after.keys()).collect();
+    ids.sort();
+    ids.dedup();
+    for id in ids {
+        match (before.get(id), after.get(id)) {
+            (None, Some(flags)) => {
+                events.push(event(id, CallEventKind::Join));
+                if *flags != VoiceFlags::default() {
+                    events.push(event(id, CallEventKind::Voice(*flags)));
+                }
+            }
+            (Some(_), None) => events.push(event(id, CallEventKind::Leave)),
+            (Some(old), Some(new)) if old != new => events.push(event(id, CallEventKind::Voice(*new))),
+            _ => {}
+        }
+    }
+    events
+}
+
 /// Full session state for persistence.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionState {
@@ -47,6 +109,9 @@ pub struct SessionState {
     /// The model that transcribed it while recording, until it's transcribed again in full.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub live_model: Option<String>,
+    /// Joins, leaves and mute changes, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<CallEvent>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -76,6 +141,9 @@ struct ActiveSession {
     segments: Vec<SessionSegment>,
     user_labels: HashMap<String, String>,
     participants: HashMap<String, crate::people::Participant>,
+    /// Who is in the call now, with their mute state.
+    voice: HashMap<String, VoiceFlags>,
+    events: Vec<CallEvent>,
     self_user_id: Option<String>,
     guild_name: Option<String>,
     guild_id: Option<String>,
@@ -119,15 +187,20 @@ pub fn start_session(
     self_user_id: Option<String>,
     user_labels: HashMap<String, String>,
     participants: HashMap<String, crate::people::Participant>,
+    voice: HashMap<String, VoiceFlags>,
     segment_merge_buffer_ms: u64,
     session_id: String,
 ) {
+    // Whoever is muted already gets an entry at the start; nobody "joins" at 0.
+    let events = voice_changes(&voice.keys().map(|id| (id.clone(), VoiceFlags::default())).collect(), &voice, 0);
     let session = ActiveSession {
         started,
         created_at: SystemTime::now(),
         segments: Vec::new(),
         user_labels,
         participants,
+        voice,
+        events,
         self_user_id,
         guild_name,
         guild_id,
@@ -165,6 +238,18 @@ pub fn merge_participants(
         }
     }
     changed
+}
+
+/// Records who joined, left, muted or unmuted since the last look at the recording's channel.
+pub fn observe_voice(channel_id: &str, voice: &HashMap<String, VoiceFlags>) {
+    let mut guard = ACTIVE_SESSION.lock().unwrap();
+    let Some(session) = guard.as_mut() else { return };
+    if session.channel_id.as_deref() != Some(channel_id) || session.voice == *voice {
+        return;
+    }
+    let changes = voice_changes(&session.voice, voice, elapsed_ms_since(session.started));
+    session.events.extend(changes);
+    session.voice = voice.clone();
 }
 
 /// Flush any pending segments that have exceeded the merge buffer.
@@ -304,8 +389,49 @@ pub fn stop_session(audio_paths: SessionAudioPaths) -> Option<SessionState> {
             audio_paths,
             ai_outputs: Vec::new(),
             live_model: None,
+            events: session.events,
         })
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn muted() -> VoiceFlags {
+        VoiceFlags { self_mute: true, ..VoiceFlags::default() }
+    }
+
+    #[test]
+    fn changes_in_the_call_become_events() {
+        let before: HashMap<String, VoiceFlags> =
+            [("1".to_string(), VoiceFlags::default()), ("2".to_string(), VoiceFlags::default())].into();
+        let after: HashMap<String, VoiceFlags> = [("1".to_string(), muted()), ("3".to_string(), muted())].into();
+        let events = voice_changes(&before, &after, 500);
+        let kinds: Vec<(&str, &CallEventKind)> = events.iter().map(|e| (e.user_id.as_str(), &e.kind)).collect();
+        assert_eq!(
+            kinds,
+            [
+                ("1", &CallEventKind::Voice(muted())),
+                ("2", &CallEventKind::Leave),
+                ("3", &CallEventKind::Join),
+                ("3", &CallEventKind::Voice(muted())),
+            ]
+        );
+        assert!(events.iter().all(|e| e.at_ms == 500));
+        assert!(voice_changes(&after, &after, 900).is_empty());
+    }
+
+    #[test]
+    fn events_are_stored_flat() {
+        let join = CallEvent { at_ms: 724000, user_id: "202".into(), kind: CallEventKind::Join };
+        assert_eq!(serde_json::to_value(&join).unwrap(), serde_json::json!({ "at_ms": 724000, "user_id": "202", "kind": "join" }));
+        let voice = CallEvent { at_ms: 10, user_id: "201".into(), kind: CallEventKind::Voice(muted()) };
+        let json = serde_json::to_value(&voice).unwrap();
+        assert_eq!(json["kind"], "voice");
+        assert_eq!(json["self_mute"], true);
+        assert_eq!(serde_json::from_value::<CallEvent>(json).unwrap(), voice);
     }
 }

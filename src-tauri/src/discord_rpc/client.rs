@@ -204,6 +204,7 @@ mod connection {
     use crate::discord_rpc::events::ChannelInfo;
     use crate::discord_rpc::ipc::{OPCODE_CLOSE, OPCODE_FRAME, OPCODE_PING};
     use crate::discord_rpc::{clear_channel_info, set_channel_info, set_rpc_connected};
+    use crate::session::VoiceFlags;
     use log::{debug, error, info, warn};
     use serde_json::{json, Value};
     use std::collections::HashMap;
@@ -217,6 +218,9 @@ mod connection {
     const CHANNEL_POLL_INTERVAL: Duration = Duration::from_secs(2);
     const GUILD_RETRY_DELAY: Duration = Duration::from_secs(30);
     const SPEAKING_EVENTS: [&str; 2] = ["SPEAKING_START", "SPEAKING_STOP"];
+    /// Joins, leaves and mute changes in the channel. A failure here is logged, not fatal:
+    /// the channel poll still sees who is there.
+    const VOICE_STATE_EVENTS: [&str; 3] = ["VOICE_STATE_CREATE", "VOICE_STATE_UPDATE", "VOICE_STATE_DELETE"];
     const RPC_ERROR_OAUTH2: i64 = 5000;
 
     // ---- Single active connection ----
@@ -329,6 +333,8 @@ mod connection {
         frames: mpsc::UnboundedReceiver<Frame>,
         reader_task: tokio::task::JoinHandle<()>,
         speaking_tx: mpsc::UnboundedSender<SpeakingEvent>,
+        /// VOICE_STATE_* events (name, data) waiting for the channel tracker.
+        voice_events: Vec<(String, Value)>,
     }
 
     impl Drop for Conn {
@@ -366,6 +372,7 @@ mod connection {
                 frames,
                 reader_task,
                 speaking_tx,
+                voice_events: Vec::new(),
             }
         }
 
@@ -432,7 +439,7 @@ mod connection {
         }
 
         /// Handle an unsolicited payload: forward speaking events, fail on connection errors.
-        fn dispatch_event(&self, p: &Value) -> Result<(), String> {
+        fn dispatch_event(&mut self, p: &Value) -> Result<(), String> {
             let data = p.get("data").unwrap_or(&Value::Null);
             match str_field(p, "evt") {
                 Some(evt @ ("SPEAKING_START" | "SPEAKING_STOP")) => {
@@ -446,6 +453,10 @@ mod connection {
                         };
                         let _ = self.speaking_tx.send(event);
                     }
+                    Ok(())
+                }
+                Some(evt @ ("VOICE_STATE_CREATE" | "VOICE_STATE_UPDATE" | "VOICE_STATE_DELETE")) => {
+                    self.voice_events.push((evt.to_string(), data.clone()));
                     Ok(())
                 }
                 Some("ERROR") => {
@@ -483,11 +494,19 @@ mod connection {
             }
         }
 
-        async fn set_speaking_subscription(
+        /// (UN)SUBSCRIBE to the channel's speaking and voice-state events.
+        async fn set_channel_subscriptions(
             &mut self,
             cmd: &str,
             channel_id: &str,
         ) -> Result<(), RpcError> {
+            for evt in VOICE_STATE_EVENTS {
+                match self.request(cmd, json!({ "channel_id": channel_id }), Some(evt)).await {
+                    Err(RpcError::Transport(e)) => return Err(RpcError::Transport(e)),
+                    Err(e) => warn!("[discord-rpc] {} {} failed: {}", cmd, evt, String::from(e)),
+                    Ok(_) => {}
+                }
+            }
             for evt in SPEAKING_EVENTS {
                 self.request(cmd, json!({ "channel_id": channel_id }), Some(evt))
                     .await
@@ -541,6 +560,19 @@ mod connection {
                 .or_insert_with(|| uid.to_string());
         }
         labels
+    }
+
+    fn voice(channel: &Value) -> HashMap<String, VoiceFlags> {
+        let mut out = HashMap::new();
+        for vs in channel.get("voice_states").and_then(|v| v.as_array()).into_iter().flatten() {
+            let Some(uid) = vs.pointer("/user/id").and_then(Value::as_str) else { continue };
+            let flags = vs
+                .get("voice_state")
+                .and_then(|v| serde_json::from_value::<VoiceFlags>(v.clone()).ok())
+                .unwrap_or_default();
+            out.insert(uid.to_string(), flags);
+        }
+        out
     }
 
     fn participants(channel: &Value) -> HashMap<String, crate::people::Participant> {
@@ -636,6 +668,7 @@ mod connection {
                 self_user_id: self.self_user_id.clone(),
                 user_labels: user_labels(channel, self.self_user_id.as_deref()),
                 participants: participants(channel),
+                voice: voice(channel),
                 guild_icon_url,
             });
         }
@@ -710,7 +743,7 @@ mod connection {
 
             if self.subscribed_channel_id.is_some() && self.subscribed_channel_id != new_id {
                 let old = self.subscribed_channel_id.take().unwrap_or_default();
-                match conn.set_speaking_subscription("UNSUBSCRIBE", &old).await {
+                match conn.set_channel_subscriptions("UNSUBSCRIBE", &old).await {
                     Err(RpcError::Transport(e)) => return Err(RpcError::Transport(e)),
                     Err(e) => warn!("[discord-rpc] {}", String::from(e)),
                     Ok(()) => {}
@@ -726,6 +759,8 @@ mod connection {
             };
 
             if self.current_channel_id() != Some(new_id.as_str()) {
+                // Voice states from the channel we left don't belong to this one.
+                conn.voice_events.clear();
                 info!(
                     "[discord-rpc] Voice channel: {} ({})",
                     str_field(channel, "name").unwrap_or("?"),
@@ -739,10 +774,38 @@ mod connection {
             self.publish();
 
             if self.subscribed_channel_id.is_none() {
-                conn.set_speaking_subscription("SUBSCRIBE", &new_id).await?;
+                conn.set_channel_subscriptions("SUBSCRIBE", &new_id).await?;
                 self.subscribed_channel_id = Some(new_id);
             }
             Ok(())
+        }
+
+        /// Applies the voice-state events that arrived to the channel's member list.
+        fn apply_voice_events(&mut self, conn: &mut Conn) {
+            if conn.voice_events.is_empty() {
+                return;
+            }
+            let events: Vec<(String, Value)> = conn.voice_events.drain(..).collect();
+            let Some(channel) = self.current_channel.as_mut() else { return };
+            if !channel.get("voice_states").is_some_and(Value::is_array) {
+                channel["voice_states"] = json!([]);
+            }
+            let states = channel["voice_states"].as_array_mut().unwrap();
+            for (evt, data) in events {
+                let Some(uid) = data.pointer("/user/id").and_then(Value::as_str) else { continue };
+                let known = states.iter().any(|vs| vs.pointer("/user/id").and_then(Value::as_str) == Some(uid));
+                let name = data.pointer("/user/username").and_then(Value::as_str).unwrap_or(uid);
+                match evt.as_str() {
+                    "VOICE_STATE_DELETE" if known => info!("[discord-rpc] {} left the channel", name),
+                    "VOICE_STATE_CREATE" | "VOICE_STATE_UPDATE" if !known => info!("[discord-rpc] {} joined the channel", name),
+                    _ => debug!("[discord-rpc] {} for {}", evt, name),
+                }
+                states.retain(|vs| vs.pointer("/user/id").and_then(Value::as_str) != Some(uid));
+                if evt != "VOICE_STATE_DELETE" {
+                    states.push(data);
+                }
+            }
+            self.publish();
         }
 
         async fn poll_selected_channel(&mut self, conn: &mut Conn) -> Result<(), RpcError> {
@@ -778,6 +841,7 @@ mod connection {
                         }
                     }
                 }
+                self.apply_voice_events(conn);
             }
         }
     }
@@ -958,6 +1022,25 @@ mod tests {
         assert!(matches!(next_event(&mut rx).await, SpeakingEvent::Start { ref user_id } if user_id == "201"));
         assert!(matches!(next_event(&mut rx).await, SpeakingEvent::Stop { ref user_id } if user_id == "201"));
 
+        // Joins, mutes and leaves reach the channel info without waiting for the 2 s poll.
+        let carol = Member { id: "203".into(), username: "carol".into(), nick: None, avatar: None };
+        fake.apply(Action::AddMember { member: carol });
+        fake.apply(Action::Voice { user: "201".into(), self_mute: true, self_deaf: false, mute: false, deaf: false });
+        fake.apply(Action::RemoveMember { id: "202".into() });
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        let info = loop {
+            let info = get_channel_info().unwrap();
+            if info.voice.len() == 3 && info.voice.get("201").is_some_and(|f| f.self_mute) || std::time::Instant::now() > deadline {
+                break info;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        let mut ids: Vec<&String> = info.voice.keys().collect();
+        ids.sort();
+        assert_eq!(ids, ["100", "201", "203"]);
+        assert!(info.voice["201"].self_mute);
+        assert!(info.participants.contains_key("203"));
+
         // Auto-reconnect: refresh (Discord rotates the token), then connect without a popup.
         let client = DiscordRpcClient::new("42".into());
         let (access, rotated) = client.refresh_tokens(&refresh).await.unwrap();
@@ -980,15 +1063,17 @@ mod tests {
 
         let commands = fake.commands();
         assert_eq!(
-            commands[..7],
+            commands[..9],
             [
                 "AUTHORIZE",
                 "AUTHENTICATE",
                 "GET_SELECTED_VOICE_CHANNEL",
                 "GET_GUILD",
+                "SUBSCRIBE VOICE_STATE_CREATE",
+                "SUBSCRIBE VOICE_STATE_UPDATE",
+                "SUBSCRIBE VOICE_STATE_DELETE",
                 "SUBSCRIBE SPEAKING_START",
                 "SUBSCRIBE SPEAKING_STOP",
-                "AUTHENTICATE"
             ]
         );
         std::env::remove_var("DSCRIBE_DISCORD_API");

@@ -37,6 +37,7 @@ export interface SessionState {
   audio_paths: { loopback: string | null; microphone: string | null };
   ai_outputs?: { prompt_name: string; output: string; created_at: number }[];
   live_model?: string | null;
+  events?: { at_ms: number; user_id: string; kind: "join" | "leave" | "voice"; self_mute?: boolean }[];
 }
 
 export interface SegmentText {

@@ -1,7 +1,8 @@
 //! A stand-in for the Discord desktop app, for testing d-scribe without Discord.
 //!
 //! It speaks Discord's local RPC protocol (the IPC framing, READY, AUTHORIZE, AUTHENTICATE,
-//! GET_SELECTED_VOICE_CHANNEL, GET_GUILD, SUBSCRIBE/UNSUBSCRIBE to SPEAKING_START/STOP, PING)
+//! GET_SELECTED_VOICE_CHANNEL, GET_GUILD, SUBSCRIBE/UNSUBSCRIBE to SPEAKING_START/STOP and
+//! VOICE_STATE_CREATE/UPDATE/DELETE, PING)
 //! and the two HTTP endpoints d-scribe calls (`/oauth2/token` and `/v10/users/@me/guilds`), and
 //! plays a scenario: a call with people joining, leaving and talking.
 //!
@@ -72,7 +73,30 @@ pub async fn read_frame<R: AsyncRead + Unpin>(r: &mut R) -> std::io::Result<Opti
 #[derive(Clone, Debug)]
 enum Event {
     Speaking { user_id: String, channel_id: String, start: bool },
+    /// VOICE_STATE_CREATE, UPDATE or DELETE for someone in `channel_id`.
+    VoiceState { evt: &'static str, channel_id: String, data: Value },
     Close,
+}
+
+/// Someone's mute and deafen flags.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Flags {
+    self_mute: bool,
+    self_deaf: bool,
+    mute: bool,
+    deaf: bool,
+}
+
+/// One entry of a channel's `voice_states`, also the data of VOICE_STATE_* events.
+fn voice_state_json(m: &Member, f: Flags) -> Value {
+    json!({
+        "nick": label(m),
+        "mute": false,
+        "volume": 100,
+        "pan": { "left": 1.0, "right": 1.0 },
+        "voice_state": { "mute": f.mute, "deaf": f.deaf, "self_mute": f.self_mute, "self_deaf": f.self_deaf, "suppress": false },
+        "user": { "id": m.id, "username": m.username, "discriminator": "0", "global_name": m.nick, "avatar": m.avatar, "bot": false },
+    })
 }
 
 /// Plays a speaker's audio. Gets a WAV path, or None for "make a sound for this long".
@@ -88,6 +112,18 @@ struct World {
     issued: u64,
     /// `http://host:port` of the HTTP server once it runs; server icons point there.
     http_base: Option<String>,
+    /// Mute and deafen flags by user id (you included); absent means all false.
+    flags: HashMap<String, Flags>,
+}
+
+impl World {
+    fn you(&self) -> Member {
+        Member { id: self.scenario.user.id.clone(), username: self.scenario.user.username.clone(), nick: None, avatar: None }
+    }
+
+    fn flags(&self, id: &str) -> Flags {
+        self.flags.get(id).copied().unwrap_or_default()
+    }
 }
 
 /// The fake Discord app. Share it with `Arc`; every connection and the HTTP server see the
@@ -121,6 +157,7 @@ impl FakeDiscord {
                 used_refresh_tokens: HashSet::new(),
                 issued: 0,
                 http_base: None,
+                flags: HashMap::new(),
             }),
             events: broadcast::channel(256).0,
             commands: Mutex::new(Vec::new()),
@@ -198,16 +235,38 @@ impl FakeDiscord {
                     Some(c) => {
                         c.members.retain(|m| m.id != member.id);
                         self.say(format!("{} joins", label(&member)));
-                        c.members.push(member);
+                        c.members.push(member.clone());
+                        let channel_id = c.id.clone();
+                        let data = voice_state_json(&member, w.flags(&member.id));
+                        let _ = self.events.send(Event::VoiceState { evt: "VOICE_STATE_CREATE", channel_id, data });
                     }
                     None => self.say("Can't add someone: you're not in a voice channel"),
                 }
             }
             Action::RemoveMember { id } => {
                 let mut w = self.world.lock().unwrap();
+                let flags = w.flags(&id);
                 if let Some(c) = w.channel.as_mut() {
-                    c.members.retain(|m| m.id != id);
-                    self.say(format!("{} leaves", id));
+                    if let Some(member) = c.members.iter().find(|m| m.id == id).cloned() {
+                        c.members.retain(|m| m.id != id);
+                        self.say(format!("{} leaves", id));
+                        let data = voice_state_json(&member, flags);
+                        let _ = self.events.send(Event::VoiceState { evt: "VOICE_STATE_DELETE", channel_id: c.id.clone(), data });
+                    }
+                }
+            }
+            Action::Voice { user, self_mute, self_deaf, mute, deaf } => {
+                let mut w = self.world.lock().unwrap();
+                let flags = Flags { self_mute, self_deaf, mute, deaf };
+                w.flags.insert(user.clone(), flags);
+                self.say(format!("{} is now {:?}", user, flags));
+                let you = w.you();
+                if let Some(c) = &w.channel {
+                    let member = std::iter::once(&you).chain(c.members.iter()).find(|m| m.id == user);
+                    if let Some(member) = member {
+                        let data = voice_state_json(member, flags);
+                        let _ = self.events.send(Event::VoiceState { evt: "VOICE_STATE_UPDATE", channel_id: c.id.clone(), data });
+                    }
                 }
             }
             Action::Speak { user, seconds, wav } => {
@@ -267,20 +326,9 @@ impl FakeDiscord {
 
     fn channel_json(&self, w: &World) -> Value {
         let Some(c) = &w.channel else { return Value::Null };
-        let you = Member { id: w.scenario.user.id.clone(), username: w.scenario.user.username.clone(), nick: None, avatar: None };
-        let voice_states: Vec<Value> = std::iter::once(&you)
-            .chain(c.members.iter())
-            .map(|m| {
-                json!({
-                    "nick": label(m),
-                    "mute": false,
-                    "volume": 100,
-                    "pan": { "left": 1.0, "right": 1.0 },
-                    "voice_state": { "mute": false, "deaf": false, "self_mute": false, "self_deaf": false, "suppress": false },
-                    "user": { "id": m.id, "username": m.username, "discriminator": "0", "global_name": m.nick, "avatar": m.avatar, "bot": false },
-                })
-            })
-            .collect();
+        let you = w.you();
+        let voice_states: Vec<Value> =
+            std::iter::once(&you).chain(c.members.iter()).map(|m| voice_state_json(m, w.flags(&m.id))).collect();
         json!({
             "id": c.id,
             "name": c.name.clone().unwrap_or_default(),
@@ -357,7 +405,9 @@ impl FakeDiscord {
             }
             "SUBSCRIBE" | "UNSUBSCRIBE" => {
                 let evt = evt.clone().unwrap_or_default();
-                if evt != "SPEAKING_START" && evt != "SPEAKING_STOP" {
+                const CHANNEL_EVENTS: [&str; 5] =
+                    ["SPEAKING_START", "SPEAKING_STOP", "VOICE_STATE_CREATE", "VOICE_STATE_UPDATE", "VOICE_STATE_DELETE"];
+                if !CHANNEL_EVENTS.contains(&evt.as_str()) {
                     return Err((ERR_UNKNOWN_COMMAND, format!("Unknown event: {}", evt)));
                 }
                 let channel = args["channel_id"].as_str().unwrap_or("").to_string();
@@ -451,6 +501,12 @@ impl FakeDiscord {
                         let evt = if start { "SPEAKING_START" } else { "SPEAKING_STOP" };
                         if conn.subscriptions.contains(&(evt.to_string(), channel_id.clone())) {
                             let payload = json!({ "cmd": "DISPATCH", "evt": evt, "nonce": null, "data": { "user_id": user_id, "channel_id": channel_id } });
+                            write_frame(&mut writer, OP_FRAME, &payload.to_string()).await.map_err(|e| e.to_string())?;
+                        }
+                    }
+                    Ok(Event::VoiceState { evt, channel_id, data }) => {
+                        if conn.subscriptions.contains(&(evt.to_string(), channel_id)) {
+                            let payload = json!({ "cmd": "DISPATCH", "evt": evt, "nonce": null, "data": data });
                             write_frame(&mut writer, OP_FRAME, &payload.to_string()).await.map_err(|e| e.to_string())?;
                         }
                     }

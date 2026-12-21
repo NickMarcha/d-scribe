@@ -21,9 +21,11 @@
     { "at": 13.5, "do": "speak", "user": "201", "seconds": 0.4 },
     { "at": 16, "do": "speak", "user": "201", "seconds": 2 },
     { "at": 16.5, "do": "speak", "user": "202", "seconds": 2 },
+    { "at": 19, "do": "voice", "user": "201", "self_mute": true },
     { "at": 20, "do": "add_member", "member": { "id": "203", "username": "carol", "nick": "Carol" } },
     { "at": 22, "do": "speak", "user": "203", "seconds": 3 },
     { "at": 27, "do": "remove_member", "id": "202" },
+    { "at": 26, "do": "voice", "user": "201" },
     { "at": 28, "do": "speak", "user": "201", "seconds": 2 },
     { "at": 33, "do": "leave" }
   ]

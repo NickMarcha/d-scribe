@@ -191,6 +191,42 @@ async fn channel_includes_you_and_speaking_needs_a_subscription() {
 }
 
 #[tokio::test]
+async fn joins_leaves_and_mutes_reach_subscribers_as_voice_states() {
+    let fake = FakeDiscord::new(Scenario::default());
+    let (mut c, _) = Client::connect(&fake).await;
+    login(&fake, &mut c).await;
+    fake.apply(Action::Join { channel: channel() });
+    for evt in ["VOICE_STATE_CREATE", "VOICE_STATE_UPDATE", "VOICE_STATE_DELETE"] {
+        let resp = c.request("SUBSCRIBE", json!({ "channel_id": "301" }), Some(evt)).await;
+        assert_eq!(resp["data"]["evt"], evt);
+    }
+
+    let bob = Member { id: "202".into(), username: "bob".into(), nick: None, avatar: Some("b1".into()) };
+    fake.apply(Action::AddMember { member: bob });
+    let created = c.next().await;
+    assert_eq!(created["evt"], "VOICE_STATE_CREATE");
+    assert_eq!(created["data"]["user"]["id"], "202");
+    assert_eq!(created["data"]["voice_state"]["self_mute"], false);
+
+    fake.apply(Action::Voice { user: "202".into(), self_mute: true, self_deaf: false, mute: false, deaf: false });
+    let updated = c.next().await;
+    assert_eq!(updated["evt"], "VOICE_STATE_UPDATE");
+    assert_eq!(updated["data"]["voice_state"]["self_mute"], true);
+    // The channel reads the same as the events said.
+    let ch = c.request("GET_SELECTED_VOICE_CHANNEL", json!({}), None).await["data"].clone();
+    assert_eq!(ch["voice_states"][2]["voice_state"]["self_mute"], true);
+
+    // You mute too: your own voice state is updated like anyone's.
+    fake.apply(Action::Voice { user: "100".into(), self_mute: true, self_deaf: false, mute: false, deaf: false });
+    let you = c.next().await;
+    assert_eq!((you["evt"].as_str(), you["data"]["user"]["id"].as_str()), (Some("VOICE_STATE_UPDATE"), Some("100")));
+
+    fake.apply(Action::RemoveMember { id: "202".into() });
+    let deleted = c.next().await;
+    assert_eq!((deleted["evt"].as_str(), deleted["data"]["user"]["id"].as_str()), (Some("VOICE_STATE_DELETE"), Some("202")));
+}
+
+#[tokio::test]
 async fn close_ends_every_connection() {
     let fake = FakeDiscord::new(Scenario::default());
     let (mut c, _) = Client::connect(&fake).await;

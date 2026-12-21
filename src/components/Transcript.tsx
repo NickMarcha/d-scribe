@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   deleteSegment,
   formatMs,
@@ -13,6 +13,8 @@ import { setSetting, useSetting } from "../settingsStore";
 import { Menu } from "./Menu";
 import { Avatar } from "./Avatar";
 import { avatarHash } from "../images";
+import { callNotes, placeNotes, type CallNote } from "./callNotes";
+import type { CallEvent } from "../types";
 import "./Transcript.css";
 
 export interface Speaker {
@@ -32,6 +34,8 @@ interface TranscriptProps {
   speakerMenu?: (userId: string, close: () => void) => ReactNode;
   /** The picture someone had in this recording (an avatar hash). */
   avatarOf?: (userId: string) => string | null;
+  /** Joins, leaves and mutes, shown as lines between the blocks. */
+  events?: CallEvent[];
   onSeek: (index: number) => void;
   /** `coalesceKey` groups consecutive edits (typing in one segment) into one undo step. */
   onEdit: (next: TranscriptData, coalesceKey?: string) => void;
@@ -172,6 +176,7 @@ export function Transcript(props: TranscriptProps) {
             nameOf={props.nameOf}
             speakerMenu={props.speakerMenu}
             avatarOf={props.avatarOf}
+            events={props.events}
           />
         ) : (
           <Editor {...props} setRowRef={setRowRef} />
@@ -265,6 +270,7 @@ function Reader({
   nameOf,
   speakerMenu,
   avatarOf,
+  events,
 }: {
   data: TranscriptData;
   activeIndex: number | null;
@@ -277,6 +283,7 @@ function Reader({
   nameOf: (userId: string) => string;
   speakerMenu?: (userId: string, close: () => void) => ReactNode;
   avatarOf?: (userId: string) => string | null;
+  events?: CallEvent[];
 }) {
   // Once there is text, leave out segments without any (silence, noise).
   const hasText = data.texts.some((t) => t?.trim());
@@ -296,6 +303,10 @@ function Reader({
       return parts;
     });
   }, [data.segments, data.texts, hasText, layout, nameOf]);
+  const placed = useMemo(() => {
+    const endMs = Math.max(0, ...data.segments.map((s) => s.end_ms));
+    return placeNotes(blocks, callNotes(events ?? [], nameOf, endMs), (i) => data.segments[i].start_ms);
+  }, [blocks, events, nameOf, data.segments]);
   const head = (block: { userId: string; speaker: string }) => <SpeakerName block={block} menu={speakerMenu} avatar={avatarOf?.(block.userId)} />;
 
   const segment = (i: number) => {
@@ -318,18 +329,28 @@ function Reader({
     <>
       {!hasText && <p className="transcript-empty">Not transcribed yet. Pick a language and click Transcribe.</p>}
       {layout === "turns" ? (
-        <TurnBlocks blocks={blocks} startOf={(i) => data.segments[i].start_ms} line={segment} head={head} />
+        <TurnBlocks
+          blocks={placed.blocks}
+          startOf={(i) => data.segments[i].start_ms}
+          line={segment}
+          head={head}
+          notesBefore={(i) => placed.before.get(i)}
+        />
       ) : (
-        blocks.map((block) => (
-          <section key={block.indices[0]} className="reader-block">
-            <div className="reader-head">
-              {head(block)}
-              <span className="reader-time">{formatMs(block.startMs)}</span>
-            </div>
-            <p className="reader-text">{block.indices.map(segment)}</p>
-          </section>
+        placed.blocks.map((block) => (
+          <Fragment key={block.indices[0]}>
+            <Notes notes={placed.before.get(block.indices[0])} />
+            <section className="reader-block">
+              <div className="reader-head">
+                {head(block)}
+                <span className="reader-time">{formatMs(data.segments[block.indices[0]].start_ms)}</span>
+              </div>
+              <p className="reader-text">{block.indices.map(segment)}</p>
+            </section>
+          </Fragment>
         ))
       )}
+      <Notes notes={placed.after} />
     </>
   );
 }
@@ -343,25 +364,45 @@ export function TurnBlocks<B extends { userId: string; speaker: string; indices:
   startOf,
   line,
   head = (block) => <SpeakerName block={block} />,
+  notesBefore,
 }: {
   blocks: B[];
   startOf: (i: number) => number;
   line: (i: number) => ReactNode;
   /** The speaker's name above their turns. */
   head?: (block: B) => ReactNode;
+  /** Lines (joined, left, muted) to show before the block that starts at this index. */
+  notesBefore?: (i: number) => CallNote[] | undefined;
 }) {
   return (
     <>
       {blocks.map((block) => (
-        <section key={block.indices[0]} className="reader-block">
-          <div className="reader-head">{head(block)}</div>
-          {block.indices.map((i) => (
-            <div key={i} className="reader-turn">
-              <span className="reader-time">{formatMs(startOf(i))}</span>
-              <p className="reader-text">{line(i)}</p>
-            </div>
-          ))}
-        </section>
+        <Fragment key={block.indices[0]}>
+          <Notes notes={notesBefore?.(block.indices[0])} />
+          <section className="reader-block">
+            <div className="reader-head">{head(block)}</div>
+            {block.indices.map((i) => (
+              <div key={i} className="reader-turn">
+                <span className="reader-time">{formatMs(startOf(i))}</span>
+                <p className="reader-text">{line(i)}</p>
+              </div>
+            ))}
+          </section>
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
+/** Someone joined, left or was muted: a quiet line between blocks. */
+function Notes({ notes }: { notes?: CallNote[] }) {
+  if (!notes?.length) return null;
+  return (
+    <>
+      {notes.map((n, k) => (
+        <p key={k} className="reader-note">
+          {n.text}
+        </p>
       ))}
     </>
   );
