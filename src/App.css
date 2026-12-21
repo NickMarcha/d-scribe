@@ -398,6 +398,12 @@ button.active:hover:not(:disabled) {
   padding: 10px 12px 6px;
 }
 
+.sidebar-section-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
 .sidebar-section-head h2 {
   margin: 0;
   font-size: 13px;

@@ -1,3 +1,4 @@
+import { useLineRequest } from "../search/store";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
@@ -83,6 +84,7 @@ function OpenRecording({ path, state, canUndo, canRedo }: { path: string; state:
   }, [active, path, state.audio_paths?.loopback, state.audio_paths?.microphone]);
 
   const loaded = playback.path === path;
+  const lineRequest = useLineRequest(path);
   const activeIndex = (() => {
     if (!loaded || !playback.touched) return null;
     const ms = playback.time * 1000;
@@ -293,6 +295,7 @@ function OpenRecording({ path, state, canUndo, canRedo }: { path: string; state:
         onRetranscribe={retranscribeSegment}
         retranscribingIndex={retranscribingIndex >= 0 ? retranscribingIndex : null}
         retranscribeDisabled={busyTranscribing}
+        lineRequest={lineRequest}
       />
     </div>
   );

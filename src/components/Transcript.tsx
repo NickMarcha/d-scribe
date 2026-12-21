@@ -16,6 +16,8 @@ import { Avatar } from "./Avatar";
 import { avatarHash } from "../images";
 import { callNotes, placeNotes, type CallNote } from "./callNotes";
 import type { CallEvent } from "../types";
+import { hasAllWords, wordRanges, words } from "../search/words";
+import type { LineRequest } from "../search/store";
 import "./Transcript.css";
 
 export interface Speaker {
@@ -51,6 +53,8 @@ interface TranscriptProps {
   retranscribingIndex: number | null;
   /** True while another transcription runs, so whisper isn't started twice. */
   retranscribeDisabled: boolean;
+  /** From a search result: show this line with the search text found in the reader. */
+  lineRequest?: LineRequest;
 }
 
 export function Transcript(props: TranscriptProps) {
@@ -71,11 +75,11 @@ export function Transcript(props: TranscriptProps) {
     rowRefs.current.get(activeIndex)?.scrollIntoView({ block: "nearest" });
   }, [activeIndex, view]);
 
-  // Segments (with text) that contain the search query, in order.
+  // Segments with every word of the search query, in order.
   const matches = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return [];
-    return data.segments.map((_, i) => i).filter((i) => (data.texts[i] ?? "").toLowerCase().includes(q));
+    const ws = words(query);
+    if (ws.length === 0) return [];
+    return data.segments.map((_, i) => i).filter((i) => hasAllWords(data.texts[i] ?? "", ws));
   }, [query, data]);
   const currentMatch = matches.length > 0 ? matches[Math.min(searchPos, matches.length - 1)] : null;
 
@@ -83,6 +87,24 @@ export function Transcript(props: TranscriptProps) {
   useEffect(() => {
     setSearchPos(0);
   }, [query]);
+
+  // A line asked for from the search tab: fill in the search, then go to that line's match.
+  const pendingLine = useRef<LineRequest | null>(null);
+  const { lineRequest } = props;
+  useEffect(() => {
+    if (!lineRequest) return;
+    pendingLine.current = lineRequest;
+    setMode("read");
+    setQuery(lineRequest.query);
+  }, [lineRequest]);
+  useEffect(() => {
+    const want = pendingLine.current;
+    if (!want || query !== want.query || view !== "read") return;
+    pendingLine.current = null;
+    const pos = matches.indexOf(want.index);
+    if (pos >= 0) setSearchPos(pos);
+    rowRefs.current.get(want.index)?.scrollIntoView({ block: "center" });
+  }, [matches, query, view]);
   useEffect(() => {
     if (currentMatch !== null && view === "read") rowRefs.current.get(currentMatch)?.scrollIntoView({ block: "center" });
   }, [currentMatch, view]);
@@ -265,6 +287,7 @@ function ReaderSearch({
       <input
         type="search"
         placeholder="Search transcript"
+        aria-label="Search this transcript"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         onKeyDown={(e) => {
@@ -290,22 +313,20 @@ function ReaderSearch({
   );
 }
 
-function highlight(text: string, query: string, current = false): ReactNode {
-  if (!query) return text;
-  const lower = text.toLowerCase();
-  const q = query.toLowerCase();
+/** `text` with the words of `query` marked, in a line that holds them all. */
+export function highlight(text: string, query: string, current = false): ReactNode {
+  const ws = words(query);
+  if (!hasAllWords(text, ws)) return text;
   const parts: ReactNode[] = [];
   let from = 0;
-  let at = lower.indexOf(q);
-  while (at !== -1) {
-    if (at > from) parts.push(text.slice(from, at));
+  for (const [start, end] of wordRanges(text, ws)) {
+    if (start > from) parts.push(text.slice(from, start));
     parts.push(
-      <mark key={at} className={current ? "current" : undefined}>
-        {text.slice(at, at + q.length)}
+      <mark key={start} className={current ? "current" : undefined}>
+        {text.slice(start, end)}
       </mark>,
     );
-    from = at + q.length;
-    at = lower.indexOf(q, from);
+    from = end;
   }
   parts.push(text.slice(from));
   return parts;

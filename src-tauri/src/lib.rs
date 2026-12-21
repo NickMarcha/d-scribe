@@ -8,6 +8,7 @@ mod paths;
 mod people;
 mod images;
 mod project;
+mod search;
 mod session;
 mod transcription;
 mod tray;
@@ -814,6 +815,14 @@ const WRITE_EVERY: usize = 20;
 /// Transcribes the recording at `path` (all segments, or `only` those) and writes the texts
 /// into its `recording.json`, matched to segments by time, so edits made meanwhile are kept.
 /// Each write is announced with `recording-changed`. Returns the texts placed.
+/// Lines in every transcript that hold all the words of `query`, newest recording first.
+#[tauri::command]
+async fn search_recordings(app: tauri::AppHandle, query: String, per_recording: usize) -> Result<Vec<search::Hit>, String> {
+    tauri::async_runtime::spawn_blocking(move || search::search(&app, &query, per_recording))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 async fn transcribe_recording(
     app: tauri::AppHandle,
@@ -1090,6 +1099,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             exit_app,
             recording_in_progress,
+            search_recordings,
             open_settings_window,
             run_ai_command,
             get_app_data_dir,

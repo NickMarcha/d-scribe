@@ -3,6 +3,7 @@ import { Workspace, Separator, useWorkspaceRef, type TabNode } from "react-resiz
 import { RecordingTab, recordingTitle } from "../components/RecordingTab";
 import { LiveRecordingTab } from "../components/LiveRecordingTab";
 import { PersonTab } from "../components/PersonTab";
+import { SearchTab } from "../components/SearchTab";
 import { personName, usePeople } from "../people";
 import { useDoc } from "../recordings/docs";
 import { useRecordings } from "../recordings/list";
@@ -42,6 +43,7 @@ export function Panes() {
       const r = tab.data;
       if (r.kind === "live") return <LiveRecordingTab />;
       if (r.kind === "person") return <PersonTab userId={r.userId} />;
+      if (r.kind === "search") return <SearchTab />;
       return <RecordingTab path={r.path} />;
     },
     [],
@@ -135,6 +137,7 @@ function useTabLabel(ref: TabRef) {
   usePeople();
   if (ref.kind === "live") return "Recording";
   if (ref.kind === "person") return personName(ref.userId, recordings);
+  if (ref.kind === "search") return "Search";
   if (doc) return recordingTitle(doc.state);
   if (meta) return meta.title || placeLabel(meta);
   return "Recording";

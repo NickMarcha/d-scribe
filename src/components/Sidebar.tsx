@@ -1,3 +1,4 @@
+import { openSearch } from "../search/store";
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { RecorderCard } from "./RecorderCard";
@@ -50,15 +51,20 @@ export function Sidebar() {
             People
           </button>
         </div>
-        {ws.sidebarSection === "recordings" && (
-          <Menu label="..." ariaLabel="Recordings options" title="More">
-            {(close) => (
-              <button type="button" onClick={() => { close(); openFile(); }}>
-                Open file
-              </button>
-            )}
-          </Menu>
-        )}
+        <div className="sidebar-section-actions">
+          <button type="button" onClick={() => openSearch()} title="Search every transcript (Ctrl+Shift+F)">
+            Search
+          </button>
+          {ws.sidebarSection === "recordings" && (
+            <Menu label="..." ariaLabel="Recordings options" title="More">
+              {(close) => (
+                <button type="button" onClick={() => { close(); openFile(); }}>
+                  Open file
+                </button>
+              )}
+            </Menu>
+          )}
+        </div>
       </div>
       <div className="sidebar-scroll">
         {ws.sidebarSection === "people" ? <PeopleList /> : <RecordingsOverview

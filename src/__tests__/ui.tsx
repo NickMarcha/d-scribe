@@ -126,3 +126,13 @@ export async function clickIfPossible(user: User, button: HTMLElement | null | u
 }
 
 export { screen, waitFor, within, act };
+
+/**
+ * Replaces a field's text by typing. Focuses it directly: jsdom lays everything out at zero size,
+ * so a click can land focus on a container instead.
+ */
+export async function typeInto(user: User, field: HTMLElement, text: string) {
+  act(() => field.focus());
+  await user.keyboard("{Control>}a{/Control}{Backspace}");
+  if (text) await user.keyboard(text);
+}

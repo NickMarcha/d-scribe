@@ -183,7 +183,7 @@ fn folder_size(dir: &Path) -> u64 {
 }
 
 /// `recording.json` of every recording folder.
-fn project_files(app: &tauri::AppHandle) -> Result<Vec<PathBuf>, String> {
+pub fn project_files(app: &tauri::AppHandle) -> Result<Vec<PathBuf>, String> {
     let root = paths::recordings_dir(app)?;
     let mut files = Vec::new();
     for entry in std::fs::read_dir(&root).map_err(|e| e.to_string())? {

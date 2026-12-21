@@ -70,6 +70,7 @@ Screens unmount (tabs close, Manage models collapses, the right panel follows th
 - `src/player.ts`: the one player (two `Audio` objects made in code); loading another recording stops the one playing.
 - `src/transcribe.ts`: one whisper run at a time. The backend's `transcribe_recording` reads the recording from disk (flush first), writes the texts into `recording.json` itself (`project::place_texts`, matched to segments by start and end time, so edits made meanwhile are kept) and emits `recording-changed`; `docs.ts` applies it to an open recording as an undo step. So a job lands on the recording it started on, open or not.
 - `src/status.ts`: the status line.
+- Search (`src-tauri/src/search.rs`, `src/search/`, `components/SearchTab.tsx`): `search_recordings(query, perRecording)` scans an in-memory copy of every transcript, read again only for a `recording.json` whose modified time changed. A line matches when it holds every word of the query, any order and case (`search/words.ts` is the same rule; the transcript's own search uses it too). The Search tab (one, `TabRef` `search`; Ctrl+Shift+F, the sidebar's Search button, or "Search transcripts for" under the sidebar box) groups lines by recording, adds calls with someone whose name matches, and has the recordings list's filters (`RecordingFilters.tsx`). Clicking a line calls `showLine`, which opens the recording and fills in its search at that line.
 - Backend: `download::lock_path` makes downloads and engine installs of the same path wait for each other.
 
 ## Logging

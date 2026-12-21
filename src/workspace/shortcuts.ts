@@ -10,6 +10,7 @@ import {
 } from "./store";
 import * as player from "../player";
 import { openSettings } from "../navigation";
+import { openSearch } from "../search/store";
 
 /**
  * The window's keyboard shortcuts. Each one also has a button or menu item; this only maps keys.
@@ -32,6 +33,7 @@ export function useShortcuts() {
       if (ctrl && e.altKey && key === "b") return run(togglePanel);
       if (ctrl && !e.altKey && key === "b") return run(toggleSidebar);
       if (ctrl && e.key === ",") return run(() => openSettings());
+      if (ctrl && e.shiftKey && key === "f") return run(() => openSearch());
       if (e.key === " " && !ctrl && !typing(e.target)) {
         const p = player.playerState();
         if (p.path) return run(() => (p.playing ? player.pause() : player.play()));

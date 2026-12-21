@@ -586,6 +586,8 @@ default_language_id: string  // was selected_language_id
 
 Scan an in-memory index. No database.
 
+Built: `search.rs` checks file modified times on each search instead of being told about every write; a match is the whole segment text (segments are short) rather than a snippet with offsets; results open in a Search tab rather than under the sidebar list, and the sidebar box links to it.
+
 - `src-tauri/src/search.rs` keeps, per recording: path, file modified time, title, place, participant ids, and for each segment with text its start, user id and the text lowercased.
 - Built on a blocking thread at startup by reading every `recording.json`. Refreshed one recording at a time after every `patch_project` and delete.
 - `search_recordings(query, limit) -> Vec<Hit>`, with `Hit { path, title, created_at, matches: [{ start_ms, user_id, snippet, match_start, match_len }] , total }`. Plain case-insensitive substring match, all words must appear in the segment. At most three snippets per recording, newest recording first.

@@ -53,7 +53,7 @@ function App() {
       const known = new Set(
         (await invoke<{ path: string }[]>("list_projects_with_meta_command").catch(() => [])).map((p) => p.path),
       );
-      await loadWorkspace((ref) => ref.kind === "person" || (ref.kind === "recording" && known.has(ref.path)));
+      await loadWorkspace((ref) => ref.kind === "person" || ref.kind === "search" || (ref.kind === "recording" && known.has(ref.path)));
       setReady(true);
     })();
   }, []);

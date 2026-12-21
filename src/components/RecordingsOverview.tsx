@@ -2,6 +2,8 @@ import { useMemo, useState } from "react";
 import { GuildIcon } from "./Avatar";
 import { Menu } from "./Menu";
 import { openContextMenu } from "./ContextMenu";
+import { useRecordingFilters } from "./RecordingFilters";
+import { openSearch } from "../search/store";
 import "./RecordingsOverview.css";
 
 export interface ProjectMeta {
@@ -89,36 +91,19 @@ function dayLabel(d: Date) {
   });
 }
 
-function uniqueSorted(values: (string | null | undefined)[]) {
-  return [...new Set(values.filter((v): v is string => !!v))].sort((a, b) => a.localeCompare(b));
-}
-
 /** All recordings grouped by day, with search and server / channel / person filters. */
 export function RecordingsOverview({ projects, retentionDays, maxGb, activePath, onOpen, onSetSaved, onDelete }: RecordingsOverviewProps) {
   const [query, setQuery] = useState("");
-  const [server, setServer] = useState("");
-  const [channel, setChannel] = useState("");
-  const [person, setPerson] = useState("");
-  const [savedOnly, setSavedOnly] = useState(false);
-
-  const servers = useMemo(() => uniqueSorted(projects.map((p) => p.guild_name)), [projects]);
-  const channels = useMemo(
-    () => uniqueSorted(projects.filter((p) => !server || p.guild_name === server).map((p) => p.channel_name)),
-    [projects, server]
-  );
-  const people = useMemo(() => uniqueSorted(projects.flatMap((p) => p.speakers)), [projects]);
+  const filters = useRecordingFilters(projects);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return projects.filter((p) => {
-      if (server && p.guild_name !== server) return false;
-      if (channel && p.channel_name !== channel) return false;
-      if (person && !p.speakers.includes(person)) return false;
-      if (savedOnly && !p.saved) return false;
+      if (!filters.matches(p)) return false;
       if (!q) return true;
       return [p.title, p.name, p.guild_name, p.channel_name, ...p.speakers].some((v) => v?.toLowerCase().includes(q));
     });
-  }, [projects, query, server, channel, person, savedOnly]);
+  }, [projects, query, filters.matches]);
 
   const days = useMemo(() => {
     const groups: { key: string; label: string; items: ProjectMeta[] }[] = [];
@@ -136,15 +121,6 @@ export function RecordingsOverview({ projects, retentionDays, maxGb, activePath,
   }, [filtered]);
 
   const unsavedBytes = projects.filter((p) => !p.saved).reduce((sum, p) => sum + p.size_bytes, 0);
-  const filtering = !!(server || channel || person || savedOnly);
-  const filterSummary = [server, channel, person, savedOnly ? "Saved only" : ""].filter(Boolean).join(", ");
-  function clearFilters() {
-    setServer("");
-    setChannel("");
-    setPerson("");
-    setSavedOnly(false);
-  }
-
   if (projects.length === 0) {
     return <p className="recordings-empty">No recordings yet.</p>;
   }
@@ -159,61 +135,13 @@ export function RecordingsOverview({ projects, retentionDays, maxGb, activePath,
           placeholder="Search titles, people, places"
           aria-label="Search recordings"
         />
-        <Menu label="Filters" title="Show only some recordings" active={filtering}>
-          {() => (
-            <div className="recordings-filters">
-              <label className="menu-field">
-                Server
-                <select
-                  value={server}
-                  onChange={(e) => {
-                    setServer(e.target.value);
-                    setChannel("");
-                  }}
-                >
-                  <option value="">All</option>
-                  {servers.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="menu-field">
-                Channel
-                <select value={channel} onChange={(e) => setChannel(e.target.value)}>
-                  <option value="">All</option>
-                  {channels.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="menu-field">
-                Person
-                <select value={person} onChange={(e) => setPerson(e.target.value)}>
-                  <option value="">Everyone</option>
-                  {people.map((p) => (
-                    <option key={p} value={p}>
-                      {p}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="menu-field recordings-saved-only">
-                Saved only
-                <input type="checkbox" checked={savedOnly} onChange={(e) => setSavedOnly(e.target.checked)} />
-              </label>
-            </div>
-          )}
-        </Menu>
+        {filters.menu}
       </div>
-      {filtering && (
+      {filters.bar}
+      {query.trim() && (
         <p className="recordings-filtering">
-          <span>Showing {filterSummary}</span>
-          <button type="button" className="link-button" onClick={clearFilters}>
-            Clear
+          <button type="button" className="link-button" onClick={() => openSearch(query.trim())}>
+            Search transcripts for "{query.trim()}"
           </button>
         </p>
       )}

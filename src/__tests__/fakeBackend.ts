@@ -378,6 +378,20 @@ export class FakeBackend {
       // recordings
       case "purge_recent_command":
         return null;
+      case "search_recordings": {
+        // The backend's rule: lines holding every word, newest recording first.
+        const ws = String(args.query).toLowerCase().split(/\s+/).filter(Boolean);
+        if (ws.length === 0) return [];
+        return [...this.projects]
+          .map(([path, s]) => {
+            const found = s.segments
+              .map((seg, index) => ({ index, start_ms: seg.start_ms, user_id: seg.user_id, text: (s.transcript_texts[index] ?? "").trim() }))
+              .filter((m) => m.text && ws.every((w) => m.text.toLowerCase().includes(w)));
+            return { path, created_at: s.created_at, total: found.length, matches: found.slice(0, args.perRecording) };
+          })
+          .filter((h) => h.total > 0)
+          .sort((a, b) => b.created_at - a.created_at);
+      }
       case "list_projects_with_meta_command":
         return [...this.projects].map(([path, s]) => this.meta(path, s));
       case "load_project_command": {

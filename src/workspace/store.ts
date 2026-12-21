@@ -11,6 +11,7 @@ export type TabRef =
   | { kind: "recording"; path: string } // path of recording.json
   | { kind: "live" } // the recording in progress;
   | { kind: "person"; userId: string }
+  | { kind: "search" } // search across every transcript
 
 export type Model = WorkspaceModel<TabRef>;
 type Handle = WorkspaceImperativeHandle<TabRef>;
@@ -123,6 +124,7 @@ export function modelChanged(model: Model) {
 function title(ref: TabRef) {
   if (ref.kind === "recording") return ref.path;
   if (ref.kind === "person") return ref.userId;
+  if (ref.kind === "search") return "Search";
   return "Recording";
 }
 
