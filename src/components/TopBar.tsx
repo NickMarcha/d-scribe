@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { UpdateNotice, type Updater } from "./UpdateNotice";
 import { setAutoRecord, setAutoTranscribe, useAutoRecord, useAutoTranscribe } from "../automation";
 import { openTab, toggleSidebar, togglePanel, useWorkspace } from "../workspace/store";
@@ -7,7 +8,11 @@ import { openTab, toggleSidebar, togglePanel, useWorkspace } from "../workspace/
 type DiscordState = "InVoice" | "Idle" | "Disconnected";
 type ChannelInfo = { guild_name?: string; channel_name?: string; self_username?: string };
 
-/** App name, panel buttons, Discord status, the Auto-record and Auto-transcribe switches, Settings. */
+/**
+ * The window's title bar (the system one is off): app name, panel buttons, Discord status, the
+ * Auto-record and Auto-transcribe switches, Settings, and the window buttons. Drag its empty parts
+ * to move the window; double-click to maximize.
+ */
 export function TopBar({ updater }: { updater: Updater }) {
   const ws = useWorkspace();
   const autoRecord = useAutoRecord();
@@ -16,18 +21,20 @@ export function TopBar({ updater }: { updater: Updater }) {
   const sidebarShown = ws.narrow ? ws.overlay === "sidebar" : ws.sidebarOpen;
   const panelShown = ws.narrow ? ws.overlay === "details" : ws.panelOpen;
   return (
-    <header className="app-toolbar">
+    <header className="app-toolbar" data-tauri-drag-region>
       <button
         type="button"
-        className={`toolbar-toggle${sidebarShown ? " active" : ""}`}
+        className={sidebarShown ? "active" : ""}
         onClick={toggleSidebar}
         aria-pressed={sidebarShown}
         title="Show or hide the recordings list (Ctrl+B)"
       >
         Recordings
       </button>
-      <span className="app-name">d-scribe</span>
-      <div className="toolbar-right">
+      <span className="app-name" data-tauri-drag-region>
+        d-scribe
+      </span>
+      <div className="toolbar-right" data-tauri-drag-region>
         <label className="switch" title="Record every call you join with someone else">
           <input type="checkbox" role="switch" checked={autoRecord} onChange={(e) => setAutoRecord(e.target.checked)} />
           Auto-record
@@ -43,15 +50,39 @@ export function TopBar({ updater }: { updater: Updater }) {
         </button>
         <button
           type="button"
-          className={`toolbar-toggle${panelShown ? " active" : ""}`}
+          className={panelShown ? "active" : ""}
           onClick={togglePanel}
           aria-pressed={panelShown}
           title="Show or hide stats and AI (Ctrl+Alt+B)"
         >
           Details
         </button>
+        <WindowButtons />
       </div>
     </header>
+  );
+}
+
+/** Minimize, maximize and close. Close hides the window to the tray, like the system button did. */
+function WindowButtons() {
+  return (
+    <div className="window-buttons">
+      <button type="button" aria-label="Minimize" title="Minimize" onClick={() => getCurrentWindow().minimize()}>
+        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+          <path d="M1 5.5h8" stroke="currentColor" strokeWidth="1.2" />
+        </svg>
+      </button>
+      <button type="button" aria-label="Maximize" title="Maximize" onClick={() => getCurrentWindow().toggleMaximize()}>
+        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+          <rect x="1.5" y="1.5" width="7" height="7" fill="none" stroke="currentColor" strokeWidth="1.2" />
+        </svg>
+      </button>
+      <button type="button" className="window-close" aria-label="Close" title="Close to the tray" onClick={() => getCurrentWindow().close()}>
+        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+          <path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" strokeWidth="1.2" />
+        </svg>
+      </button>
+    </div>
   );
 }
 

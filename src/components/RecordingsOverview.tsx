@@ -91,7 +91,6 @@ export function RecordingsOverview({ projects, retentionDays, maxGb, activePath,
   const [channel, setChannel] = useState("");
   const [person, setPerson] = useState("");
   const [savedOnly, setSavedOnly] = useState(false);
-  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const servers = useMemo(() => uniqueSorted(projects.map((p) => p.guild_name)), [projects]);
   const channels = useMemo(
@@ -128,7 +127,14 @@ export function RecordingsOverview({ projects, retentionDays, maxGb, activePath,
   }, [filtered]);
 
   const unsavedBytes = projects.filter((p) => !p.saved).reduce((sum, p) => sum + p.size_bytes, 0);
-  const filtering = !!(query || server || channel || person || savedOnly);
+  const filtering = !!(server || channel || person || savedOnly);
+  const filterSummary = [server, channel, person, savedOnly ? "Saved only" : ""].filter(Boolean).join(", ");
+  function clearFilters() {
+    setServer("");
+    setChannel("");
+    setPerson("");
+    setSavedOnly(false);
+  }
 
   if (projects.length === 0) {
     return <p className="recordings-empty">No recordings yet.</p>;
@@ -144,68 +150,63 @@ export function RecordingsOverview({ projects, retentionDays, maxGb, activePath,
           placeholder="Search titles, people, places"
           aria-label="Search recordings"
         />
-        <button
-          type="button"
-          className={filtersOpen || filtering ? "active" : ""}
-          onClick={() => setFiltersOpen(!filtersOpen)}
-          aria-expanded={filtersOpen}
-        >
-          Filters
-        </button>
-      </div>
-      {filtersOpen && (
-        <div className="recordings-filters">
-          <select
-            value={server}
-            onChange={(e) => {
-              setServer(e.target.value);
-              setChannel("");
-            }}
-            aria-label="Server"
-          >
-            <option value="">All servers</option>
-            {servers.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
-          <select value={channel} onChange={(e) => setChannel(e.target.value)} aria-label="Channel">
-            <option value="">All channels</option>
-            {channels.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
-          <select value={person} onChange={(e) => setPerson(e.target.value)} aria-label="Person">
-            <option value="">Everyone</option>
-            {people.map((p) => (
-              <option key={p} value={p}>
-                {p}
-              </option>
-            ))}
-          </select>
-          <label className="recordings-saved-only">
-            <input type="checkbox" checked={savedOnly} onChange={(e) => setSavedOnly(e.target.checked)} />
-            Saved only
-          </label>
-          {filtering && (
-            <button
-              type="button"
-              className="link-button"
-              onClick={() => {
-                setQuery("");
-                setServer("");
-                setChannel("");
-                setPerson("");
-                setSavedOnly(false);
-              }}
-            >
-              Clear
-            </button>
+        <Menu label="Filters" title="Show only some recordings" active={filtering}>
+          {() => (
+            <div className="recordings-filters">
+              <label className="menu-field">
+                Server
+                <select
+                  value={server}
+                  onChange={(e) => {
+                    setServer(e.target.value);
+                    setChannel("");
+                  }}
+                >
+                  <option value="">All</option>
+                  {servers.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="menu-field">
+                Channel
+                <select value={channel} onChange={(e) => setChannel(e.target.value)}>
+                  <option value="">All</option>
+                  {channels.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="menu-field">
+                Person
+                <select value={person} onChange={(e) => setPerson(e.target.value)}>
+                  <option value="">Everyone</option>
+                  {people.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="menu-field recordings-saved-only">
+                Saved only
+                <input type="checkbox" checked={savedOnly} onChange={(e) => setSavedOnly(e.target.checked)} />
+              </label>
+            </div>
           )}
-        </div>
+        </Menu>
+      </div>
+      {filtering && (
+        <p className="recordings-filtering">
+          <span>Showing {filterSummary}</span>
+          <button type="button" className="link-button" onClick={clearFilters}>
+            Clear
+          </button>
+        </p>
       )}
 
       {days.length === 0 && <p className="recordings-empty">No recordings match.</p>}

@@ -83,7 +83,7 @@
 }
 
 .transcript-model select {
-  padding: 4px 8px;
+  padding: 4px 28px 4px 8px;
   font-size: 13px;
 }
 
@@ -103,52 +103,37 @@
   color: var(--text-muted);
 }
 
-/* Reader: a gutter with the speaker and time, then a column of text about 70 characters wide. */
-
-.transcript-read {
-  padding: 8px 16px 32px;
-}
-
-.reader-block,
-.reader-turn {
-  display: grid;
-  grid-template-columns: 9rem minmax(0, 70ch);
-  justify-content: center;
-  column-gap: 16px;
-}
-
+/* Reader: one column about 70 characters wide. Each run of one speaker starts with their name;
+   "Each turn" puts every turn's time to the left of its text, "Grouped" one time beside the name. */
 .reader-block {
-  padding: 10px 0;
+  max-width: calc(70ch + 4rem);
+  margin: 0 auto;
+  padding: 12px 0;
 }
 
 .reader-block + .reader-block {
   border-top: 1px solid var(--border);
 }
 
-/* In "Each turn", the block only stacks its turns. */
-.reader-block--turns {
-  display: block;
-}
-
-.reader-turn + .reader-turn {
-  margin-top: 4px;
-}
-
-.reader-gutter {
+.reader-head {
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  text-align: right;
-  min-width: 0;
-  padding-top: 2px;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 4px;
 }
 
 .reader-speaker {
   font-weight: 600;
-  max-width: 100%;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.reader-turn {
+  display: grid;
+  grid-template-columns: 4rem minmax(0, 1fr);
+  align-items: baseline;
 }
 
 .reader-time {
@@ -160,22 +145,7 @@
 .reader-text {
   margin: 0;
   font-size: 15px;
-  line-height: 1.65;
-}
-
-/* Narrow pane: name and time on one line above the text. */
-@container (max-width: 560px) {
-  .reader-block,
-  .reader-turn {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .reader-gutter {
-    flex-direction: row;
-    align-items: baseline;
-    gap: 8px;
-    text-align: left;
-  }
+  line-height: 1.6;
 }
 
 .reader-seg {
@@ -245,7 +215,7 @@
 .editor-speaker {
   font-size: 13px;
   font-weight: 600;
-  padding: 2px 6px;
+  padding: 2px 24px 2px 6px;
   max-width: 200px;
 }
 
@@ -304,4 +274,8 @@
   field-sizing: content;
   min-height: 34px;
   line-height: 1.5;
+}
+
+.transcript-read {
+  padding: 8px 24px 24px;
 }

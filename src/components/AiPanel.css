@@ -1,35 +1,31 @@
-.ai-panel {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  margin-bottom: 12px;
-}
-
+/* Sits in the narrow details panel: the prompt on its own line, then Run and Copy transcript,
+   then the saved results separated by lines. No box around it. */
 .ai-panel-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 8px 12px;
+  padding-bottom: 12px;
 }
 
 .ai-panel-bar select {
-  padding: 4px 8px;
-  min-width: 160px;
+  flex: 1 1 100%;
+  min-width: 0;
 }
 
-.ai-panel-bar button {
-  padding: 4px 12px;
-}
-
-.ai-panel-copy {
+.ai-panel-copy,
+.ai-panel-copy:hover:not(:disabled) {
   margin-left: auto;
-  font-size: 13px;
+  background: transparent;
+  border-color: transparent;
+}
+
+.ai-panel-copy:hover:not(:disabled) {
+  background: var(--surface-hover);
 }
 
 .ai-panel-error {
-  margin: 0;
-  padding: 8px 12px;
-  border-top: 1px solid var(--border);
+  margin: 0 0 12px;
   color: var(--danger);
   font-size: 13px;
   white-space: pre-wrap;
@@ -44,7 +40,7 @@
   display: flex;
   align-items: baseline;
   gap: 8px;
-  padding: 8px 12px;
+  padding: 10px 0;
   background: transparent;
   border: none;
   border-radius: 0;
@@ -67,7 +63,7 @@
 }
 
 .ai-output-body {
-  padding: 0 16px 12px 32px;
+  padding: 0 0 12px 20px;
 }
 
 .ai-output-text {
@@ -85,8 +81,8 @@
 }
 
 .ai-output-actions button {
-  font-size: 12px;
-  padding: 2px 10px;
+  font-size: 13px;
+  padding: 4px 10px;
 }
 
 .ai-output-actions .ai-output-delete:hover:not(:disabled) {

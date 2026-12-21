@@ -13,18 +13,36 @@
   min-width: 0;
 }
 
+.recordings-search .menu > button {
+  padding: 6px 10px;
+}
+
 .recordings-filters {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin-bottom: 12px;
+  width: 260px;
 }
 
-.recordings-saved-only {
+.recordings-filters select {
+  flex: 1;
+  min-width: 0;
+  max-width: 170px;
+}
+
+.recordings-filtering {
   display: flex;
-  align-items: center;
-  gap: 6px;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 8px;
   font-size: 13px;
+  color: var(--text-muted);
+}
+
+.recordings-filtering span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .recordings-day {

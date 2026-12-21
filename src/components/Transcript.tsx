@@ -303,7 +303,7 @@ function Reader({
       ) : (
         blocks.map((block) => (
           <section key={block.indices[0]} className="reader-block">
-            <div className="reader-gutter">
+            <div className="reader-head">
               <span className="reader-speaker">{block.speaker}</span>
               <span className="reader-time">{formatMs(block.startMs)}</span>
             </div>
@@ -331,13 +331,13 @@ export function TurnBlocks({
   return (
     <>
       {blocks.map((block) => (
-        <section key={block.indices[0]} className="reader-block reader-block--turns">
-          {block.indices.map((i, n) => (
+        <section key={block.indices[0]} className="reader-block">
+          <div className="reader-head">
+            <span className="reader-speaker">{block.speaker}</span>
+          </div>
+          {block.indices.map((i) => (
             <div key={i} className="reader-turn">
-              <div className="reader-gutter">
-                {n === 0 && <span className="reader-speaker">{block.speaker}</span>}
-                <span className="reader-time">{formatMs(startOf(i))}</span>
-              </div>
+              <span className="reader-time">{formatMs(startOf(i))}</span>
               <p className="reader-text">{line(i)}</p>
             </div>
           ))}
