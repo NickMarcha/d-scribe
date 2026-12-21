@@ -37,6 +37,20 @@ describe("transcribe while recording", () => {
     expect(screen.getByRole("switch", SWITCH)).not.toBeChecked();
   });
 
+  it("shows each turn with its own time, even from one speaker", async () => {
+    const backend = defaultBackend();
+    await startRecording(backend);
+    expect(screen.getByText("Nobody has spoken yet.")).toBeInTheDocument();
+
+    await act(async () => {
+      for (const [start, end] of [[3023, 6928], [11231, 13230], [22090, 24736]])
+        backend.emit("recording-segment", { start_ms: start, end_ms: end, user_id: "u5", speaker_name: "Erin" });
+    });
+    for (const time of ["0:03", "0:11", "0:22"]) expect(await screen.findByText(time)).toBeInTheDocument();
+    expect(screen.getAllByText("Erin")).toHaveLength(3);
+    expect(screen.getByText("0:01 of speech")).toBeInTheDocument();
+  });
+
   it("the switch says why it can't run and offers the download", async () => {
     const backend = defaultBackend();
     backend.installedModels = ["medium.en"];

@@ -6,6 +6,7 @@ import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { StatsPanel } from "./StatsPanel";
 import { PlaybackBar } from "./PlaybackBar";
 import { Transcript, type Speaker } from "./Transcript";
+import { LiveTurns } from "./LiveTurns";
 import { AiPanel } from "./AiPanel";
 import { Menu } from "./Menu";
 import { getSetting, setSetting, useSetting } from "../settingsStore";
@@ -343,11 +344,7 @@ export function Session({ view }: { view: SessionView }) {
     return [...map].map(([id, name]) => ({ id, name }));
   })();
 
-  const liveSpeakers: Speaker[] = [...new Map(rec.segments.map((seg) => [seg.user_id, seg.speaker_name ?? seg.user_id]))].map(
-    ([id, name]) => ({ id, name }),
-  );
   const liveSegments = [...rec.segments].sort((a, b) => a.start_ms - b.start_ms);
-  const liveTexts = liveSegments.map((seg) => rec.texts[textKey(seg)] ?? "");
   const notice = (where: "start" | "live" | "transcribe") =>
     blocker?.where === where ? <Blocked blocker={blocker.blocker} onClose={() => setBlocker(null)} /> : null;
   const showRecording = view === "recording" && rec.recording;
@@ -386,24 +383,7 @@ export function Session({ view }: { view: SessionView }) {
             {notice("live")}
             {status && <p className="session-status">{status}</p>}
           </div>
-          <Transcript
-            data={{ segments: liveSegments, texts: liveTexts }}
-            activeIndex={null}
-            editable={false}
-            speakers={liveSpeakers}
-            onSeek={() => {}}
-            onEdit={() => {}}
-            canUndo={false}
-            canRedo={false}
-            onUndo={() => {}}
-            onRedo={() => {}}
-            models={[]}
-            retranscribeModelId=""
-            onRetranscribeModelChange={() => {}}
-            onRetranscribe={() => {}}
-            retranscribingIndex={null}
-            retranscribeDisabled
-          />
+          <LiveTurns segments={liveSegments} textOf={(seg) => rec.texts[textKey(seg)] ?? ""} transcribing={rec.live.on} />
         </>
       )}
 
