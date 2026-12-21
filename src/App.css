@@ -647,11 +647,6 @@ button.active:hover:not(:disabled) {
   min-width: 56px;
 }
 
-.discord-status-hint {
-  color: var(--text-muted);
-  margin-top: 4px;
-}
-
 /* Text-style button */
 
 .link-button,

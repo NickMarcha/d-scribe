@@ -5,9 +5,16 @@ import { UpdateNotice, type Updater } from "./UpdateNotice";
 import { setAutoRecord, setAutoTranscribe, useAutoRecord, useAutoTranscribe } from "../automation";
 import { toggleSidebar, togglePanel, useWorkspace } from "../workspace/store";
 import { openSettings } from "../navigation";
+import { resolveName, usePeople } from "../people";
+import type { Participant } from "../types";
 
 type DiscordState = "InVoice" | "Idle" | "Disconnected";
-type ChannelInfo = { guild_name?: string; channel_name?: string; self_username?: string };
+type ChannelInfo = {
+  guild_name?: string | null;
+  channel_name?: string | null;
+  self_user_id?: string | null;
+  participants?: Record<string, Participant>;
+};
 
 /**
  * The window's title bar (the system one is off): app name, panel buttons, Discord status, the
@@ -117,6 +124,17 @@ function DiscordStatus() {
     return () => clearInterval(id);
   }, []);
 
+  const all = usePeople();
+  const nameOf = (id: string) => resolveName(id, { participants: channel?.participants }, all);
+  const others = Object.keys(channel?.participants ?? {})
+    .filter((id) => id !== channel?.self_user_id)
+    .map(nameOf);
+  const rows: [string, string][] = [];
+  if (channel?.self_user_id) rows.push(["You", nameOf(channel.self_user_id)]);
+  if (channel?.guild_name) rows.push(["Server", channel.guild_name]);
+  if (channel?.channel_name) rows.push(["Channel", channel.channel_name]);
+  else if (others.length > 0) rows.push(["Call with", others.join(", ")]);
+
   const statusClass = state === "InVoice" ? "in-voice" : state === "Idle" ? "idle" : "disconnected";
   return (
     <div
@@ -132,27 +150,14 @@ function DiscordStatus() {
       }
     >
       Discord: {state === "InVoice" ? "in voice" : state === "Idle" ? "idle" : running ? "disconnected" : "not running"}
-      {state === "InVoice" && channel && (
+      {state === "InVoice" && rows.length > 0 && (
         <div className="discord-status-details">
-          {channel.self_username && (
-            <div className="discord-status-row">
-              <span className="discord-status-key">User</span>
-              <span>{channel.self_username}</span>
+          {rows.map(([key, value]) => (
+            <div key={key} className="discord-status-row">
+              <span className="discord-status-key">{key}</span>
+              <span>{value}</span>
             </div>
-          )}
-          {channel.guild_name && (
-            <div className="discord-status-row">
-              <span className="discord-status-key">Server</span>
-              <span>{channel.guild_name}</span>
-            </div>
-          )}
-          {channel.channel_name && (
-            <div className="discord-status-row">
-              <span className="discord-status-key">Channel</span>
-              <span>{channel.channel_name}</span>
-            </div>
-          )}
-          {!channel.guild_name && channel.channel_name && <div className="discord-status-hint">DM or group call</div>}
+          ))}
         </div>
       )}
     </div>
