@@ -692,20 +692,20 @@ Asked for by the user: easy global switches, and a say in which calls they apply
 - **Everyone except these** (the default; an empty list means every call).
 - **Only these.**
 
-A list holds servers, channels (a DM or group call counts as a channel) and people. A call matches the list when its channel or its server is on it, or when anyone on it is in the call. "Only these" runs when the call matches; "Everyone except these" runs when it doesn't. So a person on an except list keeps a call from being recorded while they are in it, which is the privacy case: someone who asked not to be recorded.
+A list holds servers, channels and people. A person stands for your 1:1 calls with them, not for every call they are in: a server or group call matches by its channel or server only, a 1:1 call matches when the other person is on the list. "Only these" runs when the call matches; "Everyone except these" runs when it doesn't. So "Only these: Alex, the Gaming server" records calls with Alex and calls on that server, and "Everyone except these: Sam" records everything but your calls with Sam.
 
-**When rules are checked.** Auto-record checks when it would start, and again whenever someone joins (needs the join events of phase 5). If a call stops matching during a recording auto-record started, for example an excluded person joins, the recording stops right away, with no grace period, and the status says why. When they leave, auto-record starts a new recording. Auto-transcribe checks when a recording starts and when someone joins; a join that stops the match switches transcription off for that recording, with the reason under the switch. It isn't switched back on by itself.
+**When rules are checked.** When auto-record would start a recording, and when auto-transcribe would switch on for one. Who is in the call never changes whether it matches (a 1:1 call is always with the same person), so a recording never stops or pauses because someone joined.
 
 **Manual always wins.** Start and the recording's own switch ignore the rules. Rules only decide what happens automatically.
 
-**Where to edit.** The settings window (Recording section, one list per switch, items picked from servers, channels and people you have been in calls with). Shortcuts where the thing is: a person's popover and tab ("Never auto-record with Alex"), the recording in progress's menu ("Never auto-record in this channel"), and the menu next to each top bar switch, which shows the mode and the list and links to the settings window.
+**Where to edit.** The settings window (Recording section, one list per switch, items picked from servers, channels and people you have been in calls with). Shortcuts where the thing is: a person's popover and tab ("Never auto-record calls with Alex"), the recording in progress's menu ("Never auto-record in this channel"), and the menu next to each top bar switch, which shows the mode and the list and links to the settings window.
 
 **Stored** in `settings.json`:
 
 ```
 auto_record_rules:     { mode: "except" | "only", items: RuleItem[] }
 auto_transcribe_rules: { mode: "except" | "only", items: RuleItem[] }
-RuleItem = { kind: "server" | "channel" | "person", id: string, name: string }   // name for display only
+RuleItem = { kind: "server" | "channel" | "person", id: string, name: string }   // name for display only; a person matches 1:1 calls only
 ```
 
 **Where the logic lives.** `auto_record.rs` (phase 5) already owns the member list and the start and stop decisions, so the matching is one pure function there, `rule_matches(rules, call) -> bool`, with unit tests, used for both lists.
@@ -986,7 +986,7 @@ Answered by the user:
 7. **Person.** Opens as a tab.
 8. **Tray.** Settings goes in the tray menu in phase 4.
 9. **Reader views.** Grouped and Each turn, a toolbar choice (phase 3).
-10. **Global switches.** Auto-record and Auto-transcribe in the top bar (phase 3), with per-call rules: "Everyone except these" or "Only these", over servers, channels and people (phase 5).
+10. **Global switches.** Auto-record and Auto-transcribe in the top bar (phase 3), with per-call rules: "Everyone except these" or "Only these", over servers, channels and people, where a person means your 1:1 calls with them (phase 5).
 
 Out of scope, decided: text chat from the call, Discord notifications, friends, activities.
 

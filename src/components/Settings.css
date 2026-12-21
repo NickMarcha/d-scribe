@@ -7,17 +7,15 @@
   margin-bottom: 16px;
 }
 
+/* Sections are separated by lines, not boxed. */
 .settings-sections {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  border-top: 1px solid var(--border);
 }
 
 .settings-section.collapsible {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  overflow: hidden;
+  border-bottom: 1px solid var(--border);
 }
 
 .collapsible-header {
@@ -25,7 +23,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 16px;
+  padding: 12px 8px;
   background: transparent;
   border: none;
   border-radius: 0;
@@ -51,8 +49,7 @@
 }
 
 .collapsible-content {
-  padding: 16px;
-  border-top: 1px solid var(--border);
+  padding: 4px 8px 24px 28px;
 }
 
 .settings-subsection {

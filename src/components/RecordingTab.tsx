@@ -209,7 +209,12 @@ function OpenRecording({ path, state, canUndo, canRedo }: { path: string; state:
                 </option>
               ))}
             </select>
-            <button type="button" onClick={transcribeAll} disabled={busyTranscribing}>
+            <button
+              type="button"
+              className={state.transcript_texts.some((t) => t) ? "" : "primary"}
+              onClick={transcribeAll}
+              disabled={busyTranscribing}
+            >
               {transcribingThis ? "Transcribing..." : "Transcribe"}
             </button>
             <button

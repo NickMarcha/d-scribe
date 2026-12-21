@@ -145,6 +145,39 @@ button:disabled {
   cursor: not-allowed;
 }
 
+/* The one main action in a place (Start recording, Transcribe a new recording). */
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+
+button.primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+/* Bars and headers: buttons and selects have no box until hovered, so a row of actions reads as
+   one line instead of a row of boxes. Inputs keep their border; the main action stays filled. */
+:is(.app-toolbar, .session-head, .transcript-toolbar, .bottom-bar, .sidebar-section-head, .recordings-search)
+  :is(button, select):not(.primary, .stop-btn, .link-button, .transcript-tabs *, .menu-panel *) {
+  background-color: transparent;
+  border-color: transparent;
+}
+
+:is(.app-toolbar, .session-head, .transcript-toolbar, .bottom-bar, .sidebar-section-head, .recordings-search)
+  :is(button, select):not(.primary, .stop-btn, .link-button, .transcript-tabs *, .menu-panel *, .active):hover:not(:disabled) {
+  background-color: var(--surface-hover);
+  border-color: transparent;
+}
+
+:is(.app-toolbar, .session-head, .transcript-toolbar, .bottom-bar, .sidebar-section-head, .recordings-search)
+  button.active:not(.primary, .transcript-tabs *, .menu-panel *) {
+  background-color: var(--accent-soft);
+  border-color: transparent;
+  color: var(--accent-text);
+}
+
 button.active {
   background: var(--accent);
   border-color: var(--accent);
@@ -167,11 +200,11 @@ button.active:hover:not(:disabled) {
 
 .app-toolbar {
   flex: none;
-  height: 44px;
+  height: 48px;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 0 12px;
+  gap: 16px;
+  padding: 0 16px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
@@ -185,19 +218,6 @@ button.active:hover:not(:disabled) {
   display: flex;
   align-items: center;
   gap: 16px;
-}
-
-.toolbar-toggle {
-  font-size: 13px;
-  padding: 4px 10px;
-}
-
-/* On: a quiet pressed look, not the filled accent of a primary button. */
-.toolbar-toggle.active,
-.toolbar-toggle.active:hover:not(:disabled) {
-  background: var(--accent-soft);
-  border-color: var(--border-strong);
-  color: var(--accent-text);
 }
 
 .shell {
@@ -398,8 +418,8 @@ button.active:hover:not(:disabled) {
   display: flex;
   align-items: center;
   gap: 16px;
-  min-height: 44px;
-  padding: 6px 12px;
+  min-height: 48px;
+  padding: 6px 16px;
   background: var(--surface);
   border-top: 1px solid var(--border);
 }

@@ -211,7 +211,7 @@
 /* Editor */
 
 .editor-row {
-  padding: 8px 12px;
+  padding: 12px 16px;
   border-bottom: 1px solid var(--border);
   border-left: 3px solid transparent;
 }
@@ -247,6 +247,22 @@
   font-weight: 600;
   padding: 2px 6px;
   max-width: 200px;
+}
+
+/* The text and speaker only show a field border when you point at or edit them, so a long
+   transcript reads as text with dividers, not a stack of boxes. */
+.editor-speaker,
+.editor-row textarea {
+  background-color: transparent;
+  border-color: transparent;
+}
+
+.editor-speaker:hover,
+.editor-speaker:focus,
+.editor-row textarea:hover,
+.editor-row textarea:focus {
+  background-color: var(--surface);
+  border-color: var(--border);
 }
 
 .editor-actions {
