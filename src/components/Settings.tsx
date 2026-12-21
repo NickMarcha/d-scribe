@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { DEFAULT_LANGUAGE_SLOTS, type LanguageSlot } from "../types";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl, openPath } from "@tauri-apps/plugin-opener";
 import { ask } from "@tauri-apps/plugin-dialog";
@@ -22,21 +23,6 @@ const WHISPER_MODELS = [
   "tiny.en", "base.en", "small.en", "medium.en",
   "tiny", "base", "small", "medium", "large-v3", "large-v3-turbo",
   "nb-whisper-tiny", "nb-whisper-base", "nb-whisper-small", "nb-whisper-medium", "nb-whisper-large",
-];
-
-interface LanguageSlot {
-  id: string;
-  label: string;
-  languageCode: string;
-  liveModel: string;
-  regularModel: string;
-  /** Optional: turns this model detects as English are kept as English; the rest use regularModel. */
-  englishModel?: string;
-}
-
-const DEFAULT_LANGUAGE_SLOTS: LanguageSlot[] = [
-  { id: "en", label: "English", languageCode: "en", liveModel: "base.en", regularModel: "medium.en" },
-  { id: "multilingual", label: "Multilingual", languageCode: "auto", liveModel: "tiny", regularModel: "large-v3" },
 ];
 
 const DEFAULT_REGISTRY = [
@@ -67,6 +53,7 @@ export function Settings() {
   const [segmentMergeBufferMs, setSegmentMergeBufferMs] = useState(1000);
   const [recentRetentionDays, setRecentRetentionDays] = useState(10);
   const [autoRecord, setAutoRecord] = useState(false);
+  const [transcribeWhileRecording, setTranscribeWhileRecording] = useState(false);
   const [startAtLogin, setStartAtLogin] = useState(false);
   const [recentMaxGb, setRecentMaxGb] = useState(20);
   const [recordingsDir, setRecordingsDir] = useState("");
@@ -159,6 +146,7 @@ export function Settings() {
       setSegmentMergeBufferMs(buffer ?? 1000);
       setRecentRetentionDays(retention ?? 10);
       setAutoRecord((await store.get<boolean>("auto_record")) ?? false);
+      setTranscribeWhileRecording((await store.get<boolean>("transcribe_while_recording")) ?? false);
       setStartAtLogin(await isAutostartEnabled().catch(() => false));
       setRecentMaxGb((await store.get<number>("recent_max_gb")) ?? 20);
       setRecordingsDir(await invoke<string>("get_recordings_dir").catch(() => ""));
@@ -201,6 +189,7 @@ export function Settings() {
         await setSetting("segment_merge_buffer_ms", segmentMergeBufferMs);
         await setSetting("recent_retention_days", recentRetentionDays);
         await setSetting("auto_record", autoRecord);
+        await setSetting("transcribe_while_recording", transcribeWhileRecording);
         await setSetting("recent_max_gb", recentMaxGb);
         await setSetting("remote_sources", remoteSources);
         await setSetting("model_registry", modelRegistry);
@@ -209,7 +198,7 @@ export function Settings() {
         setStatus(`Could not save settings: ${e}`);
       }
     },
-    [clientId, segmentMergeBufferMs, recentRetentionDays, autoRecord, recentMaxGb, remoteSources, modelRegistry, languageSlots],
+    [clientId, segmentMergeBufferMs, recentRetentionDays, autoRecord, transcribeWhileRecording, recentMaxGb, remoteSources, modelRegistry, languageSlots],
     loaded,
   );
 
@@ -226,7 +215,7 @@ export function Settings() {
     setLanguageSlots((prev) =>
       prev.map((slot) => ({
         ...slot,
-        liveModel: slot.liveModel === id ? fallback : slot.liveModel,
+        liveModel: slot.liveModel === id ? "" : slot.liveModel,
         regularModel: slot.regularModel === id ? fallback : slot.regularModel,
       }))
     );
@@ -305,7 +294,7 @@ export function Settings() {
     setLanguageSlots((prev) =>
       prev.map((slot) => ({
         ...slot,
-        liveModel: slot.liveModel.startsWith(`${id}:`) ? fallback : slot.liveModel,
+        liveModel: slot.liveModel?.startsWith(`${id}:`) ? "" : slot.liveModel,
         regularModel: slot.regularModel.startsWith(`${id}:`) ? fallback : slot.regularModel,
       }))
     );
@@ -496,6 +485,20 @@ export function Settings() {
                 <span className="field-hint">
                   Starts recording when you are in a voice channel or call with at least one other person. Stops
                   when you leave or are alone for a minute. Needs Discord connected.
+                </span>
+              </div>
+              <div className="form-group">
+                <label className="checkbox-label">
+                  <input
+                    type="checkbox"
+                    checked={transcribeWhileRecording}
+                    onChange={(e) => setTranscribeWhileRecording(e.target.checked)}
+                  />
+                  Transcribe while recording
+                </label>
+                <span className="field-hint">
+                  Turns on transcription when a recording starts, also an automatic one. You can turn it off or on
+                  during the call. It keeps the graphics card or processor busy for the whole call.
                 </span>
               </div>
               <div className="form-group">
@@ -837,7 +840,8 @@ export function Settings() {
           {selectedModelsExpanded && (
             <div className="collapsible-content">
               <p className="field-hint" style={{ marginBottom: "0.75rem" }}>
-                Pick a model for each language. Live is used during live recording, Regular when you click Transcribe. Only downloaded models and remote models with a host are listed.
+                Pick a model for each language. While recording, the same model is used unless you pick a smaller,
+                faster one there. Only downloaded models and remote models with a host are listed.
                 English turns is for groups that switch between a language and English: each turn is first checked
                 with that model, and turns it hears as English keep its text. Use large-v3 with NB-Whisper, since
                 NB-Whisper writes English speech as Norwegian.
@@ -852,8 +856,8 @@ export function Settings() {
                   <thead>
                     <tr>
                       <th>Language</th>
-                      <th>Live</th>
-                      <th>Regular</th>
+                      <th>Model</th>
+                      <th>While recording</th>
                       <th>English turns</th>
                       <th></th>
                     </tr>
@@ -864,20 +868,22 @@ export function Settings() {
                         <td>{slot.label}</td>
                         <td>
                           <select
-                            value={slot.liveModel}
-                            onChange={(e) => updateLanguageSlot(slot.id, { liveModel: e.target.value })}
-                          >
-                            {slotModelOptions(slot.liveModel, readyModels)}
-                            {readyModels.length === 0 && !slot.liveModel && <option value="">Select model</option>}
-                          </select>
-                        </td>
-                        <td>
-                          <select
+                            aria-label={`Model for ${slot.label}`}
                             value={slot.regularModel}
                             onChange={(e) => updateLanguageSlot(slot.id, { regularModel: e.target.value })}
                           >
                             {slotModelOptions(slot.regularModel, readyModels)}
                             {readyModels.length === 0 && !slot.regularModel && <option value="">Select model</option>}
+                          </select>
+                        </td>
+                        <td>
+                          <select
+                            aria-label={`Model for ${slot.label} while recording`}
+                            value={slot.liveModel ?? ""}
+                            onChange={(e) => updateLanguageSlot(slot.id, { liveModel: e.target.value || undefined })}
+                          >
+                            <option value="">Same model</option>
+                            {slotModelOptions(slot.liveModel, readyModels)}
                           </select>
                         </td>
                         <td>
@@ -925,7 +931,6 @@ export function Settings() {
                         id: "no",
                         label: "Norwegian",
                         languageCode: "no",
-                        liveModel: fallback,
                         regularModel: fallback,
                         englishModel: english?.id,
                       });

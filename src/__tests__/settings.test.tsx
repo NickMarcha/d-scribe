@@ -58,7 +58,7 @@ describe("settings reach the Session tab", () => {
 
     await goToTab(user, "Settings");
     await openSelectedModels(user);
-    const [, regular] = within(languageRow("English")).getAllByRole("combobox");
+    const [regular] = within(languageRow("English")).getAllByRole("combobox");
     await user.selectOptions(regular, "small.en");
     await waitFor(() =>
       expect((backend.settings.language_slots as { regularModel: string }[])[0].regularModel).toBe("small.en"),
@@ -93,7 +93,10 @@ describe("settings reach the Session tab", () => {
     const backend = backendWithLargeV3Missing();
     const user = await renderApp();
     await openRecording(user, /Alpha server/);
-    expect(await screen.findByRole("button", { name: "Download large-v3" })).toBeInTheDocument();
+    await clickTranscribe(user);
+    expect(await screen.findByText("The large-v3 model isn't downloaded.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Download large-v3" })).toBeInTheDocument();
+    expect(backend.callsTo("transcribe_recording")).toHaveLength(0);
 
     const call = await startModelDownloadInSettings(user, backend, "large-v3");
     backend.installedModels.push("large-v3");
@@ -101,8 +104,9 @@ describe("settings reach the Session tab", () => {
     await waitFor(() => expect(within(modelRow("large-v3")).getByText("Installed")).toBeInTheDocument());
 
     await goToTab(user, "Recordings");
-    expect(screen.queryByRole("button", { name: "Download large-v3" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Transcribe" })).toBeEnabled();
+    await clickTranscribe(user);
+    const transcription = await backend.nextCall("transcribe_recording");
+    expect(transcription.args.modelId).toBe("large-v3");
   });
 });
 

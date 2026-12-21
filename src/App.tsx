@@ -4,6 +4,7 @@ import { Session } from "./components/Session";
 import { UpdateCheck, UpdateNotice, useUpdater } from "./components/UpdateNotice";
 import { TaskBar } from "./components/TaskBar";
 import { useRecorder } from "./recorder";
+import { useSettingsRequests } from "./navigation";
 import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
 import "./App.css";
@@ -26,6 +27,15 @@ function App() {
     channel_name?: string;
     self_username?: string;
   } | null>(null);
+
+  // "Open Settings" from a notice somewhere.
+  const settingsRequests = useSettingsRequests();
+  useEffect(() => {
+    if (settingsRequests > 0) {
+      setActiveTab("settings");
+      loadPaths();
+    }
+  }, [settingsRequests]);
 
   // Show a recording you started; auto-record starts quietly. Leave its tab when it stops.
   useEffect(() => {

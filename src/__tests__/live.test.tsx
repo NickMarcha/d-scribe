@@ -1,0 +1,92 @@
+// Transcribing while recording: a switch you can flip at any time, notices that say why something
+// can't run, and the turns it hadn't reached finished after Stop.
+
+import { describe, expect, it } from "vitest";
+import { baseSettings, defaultBackend, recordingC, recordingPath } from "./fakeBackend";
+import { act, renderApp, screen, waitFor } from "./ui";
+
+const SWITCH = { name: "Transcribe while recording" };
+
+async function startRecording(backend: ReturnType<typeof defaultBackend>) {
+  backend.nextRecording = recordingC();
+  const user = await renderApp();
+  await user.click(screen.getByRole("button", { name: "Start recording" }));
+  await screen.findByRole("button", { name: "Stop recording" });
+  return user;
+}
+
+describe("transcribe while recording", () => {
+  it("the switch starts transcription with the live model and shows texts as they arrive", async () => {
+    const backend = defaultBackend();
+    const user = await startRecording(backend);
+
+    await user.click(screen.getByRole("switch", SWITCH));
+    await waitFor(() => expect(backend.callsTo("set_live_transcription")).toHaveLength(1));
+    expect(backend.callsTo("set_live_transcription")[0].args).toMatchObject({ on: true, modelId: "base.en", languageCode: "en" });
+    expect(screen.getByRole("switch", SWITCH)).toBeChecked();
+
+    await act(async () => {
+      backend.emit("recording-segment", { start_ms: 0, end_ms: 3000, user_id: "u5", speaker_name: "Erin" });
+      backend.emit("transcript-segment", { start_ms: 0, end_ms: 3000, user_id: "u5", text: "Hello there." });
+    });
+    expect(await screen.findByText("Hello there.")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("switch", SWITCH));
+    await waitFor(() => expect(backend.callsTo("set_live_transcription")).toHaveLength(2));
+    expect(backend.callsTo("set_live_transcription")[1].args.on).toBe(false);
+    expect(screen.getByRole("switch", SWITCH)).not.toBeChecked();
+  });
+
+  it("the switch says why it can't run and offers the download", async () => {
+    const backend = defaultBackend();
+    backend.installedModels = ["medium.en"];
+    const user = await startRecording(backend);
+
+    await user.click(screen.getByRole("switch", SWITCH));
+    expect(await screen.findByText("The base.en model isn't downloaded.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Download base.en" })).toBeInTheDocument();
+    expect(backend.callsTo("set_live_transcription")).toHaveLength(0);
+    expect(screen.getByRole("switch", SWITCH)).not.toBeChecked();
+  });
+
+  it("starts with the recording when the setting is on", async () => {
+    const backend = defaultBackend({ settings: baseSettings({ transcribe_while_recording: true }) });
+    await startRecording(backend);
+    await waitFor(() => expect(backend.callsTo("set_live_transcription")).toHaveLength(1));
+    expect(backend.callsTo("set_live_transcription")[0].args).toMatchObject({ on: true, modelId: "base.en" });
+  });
+
+  it("Stop finishes the turns it hadn't reached, with the live model", async () => {
+    const backend = defaultBackend();
+    const user = await startRecording(backend);
+    backend.nextUntranscribed = [{ start_ms: 0, end_ms: 3000 }];
+
+    await user.click(screen.getByRole("button", { name: "Stop recording" }));
+    const call = await backend.nextCall("transcribe_recording");
+    expect(call.args).toMatchObject({
+      path: recordingPath(recordingC().session_id),
+      modelId: "base.en",
+      only: [{ start_ms: 0, end_ms: 3000 }],
+    });
+  });
+
+  it("Stop with nothing left to transcribe starts no job", async () => {
+    const backend = defaultBackend();
+    const user = await startRecording(backend);
+    await user.click(screen.getByRole("button", { name: "Stop recording" }));
+    await waitFor(() => expect(backend.callsTo("stop_recording")).toHaveLength(1));
+    expect(backend.callsTo("transcribe_recording")).toHaveLength(0);
+  });
+
+  it("Start says when Discord isn't connected and links to Settings", async () => {
+    const backend = defaultBackend();
+    backend.handlers.start_recording = () => {
+      throw "Not connected to Discord. Connect in Settings.";
+    };
+    const user = await renderApp();
+    await user.click(screen.getByRole("button", { name: "Start recording" }));
+    expect(await screen.findByText(/Not connected to Discord/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Open Settings" }));
+    expect(await screen.findByRole("tab", { name: "Settings", selected: true })).toBeInTheDocument();
+  });
+});

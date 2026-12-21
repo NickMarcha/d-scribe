@@ -17,12 +17,10 @@ export interface SessionState {
   channel_name: string | null;
   channel_id: string | null;
   channel_type?: number; // 1=dm, 2=guild_voice, 3=group_dm
-  live_mode_enabled?: boolean;
   self_user_id: string | null;
   user_labels?: Record<string, string>;
   segments: SessionSegment[];
   transcript_texts: string[];
-  live_transcript_texts?: string[];
   audio_paths: { loopback: string | null; microphone: string | null };
   ai_outputs?: AiOutput[];
 }
@@ -38,13 +36,19 @@ export interface LanguageSlot {
   id: string;
   label: string;
   languageCode: string;
-  liveModel: string;
   regularModel: string;
+  /** Optional smaller model used while recording; empty means regularModel. */
+  liveModel?: string;
   /** Optional: turns this model detects as English are kept as English; the rest use regularModel. */
   englishModel?: string;
 }
 
+/** The model used while recording. */
+export function liveModelOf(slot: LanguageSlot) {
+  return slot.liveModel || slot.regularModel;
+}
+
 export const DEFAULT_LANGUAGE_SLOTS: LanguageSlot[] = [
-  { id: "en", label: "English", languageCode: "en", liveModel: "base.en", regularModel: "medium.en" },
-  { id: "multilingual", label: "Multilingual", languageCode: "auto", liveModel: "tiny", regularModel: "large-v3" },
+  { id: "en", label: "English", languageCode: "en", regularModel: "medium.en" },
+  { id: "multilingual", label: "Multilingual", languageCode: "auto", regularModel: "large-v3" },
 ];

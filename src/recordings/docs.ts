@@ -57,11 +57,11 @@ export function openPaths(): string[] {
 }
 
 export function transcriptData(state: SessionState): TranscriptData {
-  return { segments: state.segments, texts: state.transcript_texts, liveTexts: state.live_transcript_texts };
+  return { segments: state.segments, texts: state.transcript_texts };
 }
 
 function withTranscript(state: SessionState, data: TranscriptData): SessionState {
-  return { ...state, segments: data.segments, transcript_texts: data.texts, live_transcript_texts: data.liveTexts };
+  return { ...state, segments: data.segments, transcript_texts: data.texts };
 }
 
 /** Opens a recording from disk, or with `state` when it was just saved (a stopped recording). */

@@ -2,6 +2,7 @@ mod ai;
 mod audio;
 mod discord_rpc;
 mod export;
+mod live;
 mod paths;
 mod project;
 mod session;
@@ -11,23 +12,23 @@ mod tray;
 use audio::{start_audio_capture, stop_audio_capture, AudioCaptureHandle, AudioSources};
 use discord_rpc::{get_channel_info, is_rpc_connected, load_tokens, save_tokens, DiscordRpcClient};
 use export::{export_srt, export_vtt};
-use log::{debug, warn};
+use log::warn;
 use paths::{app_data_dir, discord_tokens_path, models_dir};
 use project::{
     auto_save_project, delete_project, list_projects_with_meta,
     load_project, place_texts, purge_old_recent, save_project, SegmentText,
 };
 use session::{
-    clear_live_segment_tx, flush_pending_if_elapsed, record_speaking_event, set_live_segment_tx,
-    start_session, stop_session, SessionAudioPaths, SessionSegment, SessionState,
+    finished_segments, flush_pending_if_elapsed, record_speaking_event, start_session, stop_session,
+    SessionAudioPaths, SessionSegment, SessionState,
 };
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use tauri::{Emitter, Manager};
 use tokio::sync::mpsc;
 use transcription::{
     chosen_engine, device_index, download_engine, download_model_with_progress, engine_dir, extract_segment, gpu_devices,
     is_installed, list_installed_model_names, list_models, resolve_model_path, transcribe_via_api,
-    remove_old_engines, write_wav_from_samples, EngineKind, Engine, RemoteTranscriptionConfig, WhisperServer,
+    remove_old_engines, EngineKind, Engine, RemoteTranscriptionConfig, WhisperServer,
 };
 
 #[tauri::command]
@@ -137,8 +138,8 @@ async fn discord_rpc_connection_state() -> Result<serde_json::Value, String> {
 
 static AUDIO_HANDLE: Mutex<Option<AudioCaptureHandle>> = Mutex::new(None);
 static SESSION_AUDIO_PATHS: Mutex<Option<(String, String)>> = Mutex::new(None);
-static LIVE_TRANSCRIPT_TEXTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
-static WAS_LIVE_RECORDING: Mutex<bool> = Mutex::new(false);
+/// Counts recordings, so the segment tick of a stopped one ends even if another starts.
+static RECORDING_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 pub(crate) fn is_recording() -> bool {
     AUDIO_HANDLE.lock().map(|h| h.is_some()).unwrap_or(false)
@@ -154,21 +155,14 @@ fn exit_app(app: tauri::AppHandle) {
 fn start_recording(
     app: tauri::AppHandle,
     segment_merge_buffer_ms: Option<u64>,
-    live_realtime: Option<bool>,
-    live_model_id: Option<String>,
-    live_language_code: Option<String>,
     audio_sources: Option<AudioSources>,
 ) -> Result<(), String> {
-    let live_model = match (live_realtime.unwrap_or(false), &live_model_id) {
-        (true, Some(id)) => Some(resolve_model(&app, id)?),
-        (true, None) => return Err("Select a model in Settings for live transcription.".into()),
-        _ => None,
-    };
+    if is_recording() {
+        return Err("Already recording.".into());
+    }
     let channel_info =
         get_channel_info().ok_or("Not connected to Discord. Connect in Settings first.")?;
     let user_labels: std::collections::HashMap<String, String> = channel_info.user_labels.clone();
-    let buffer_ms = segment_merge_buffer_ms.unwrap_or(1000);
-    let live = live_realtime.unwrap_or(false);
     let self_user_id = channel_info.self_user_id.clone();
     let dir = project::create_recording_dir(
         &app,
@@ -180,191 +174,86 @@ fn start_recording(
             self_user_id.as_deref(),
         ),
     )?;
-    let output_path = dir.join(project::OTHERS_AUDIO).to_string_lossy().into_owned();
-    let mic_path = dir.join(project::YOU_AUDIO).to_string_lossy().into_owned();
+    let output_path = dir.join(project::OTHERS_AUDIO);
+    let mic_path = dir.join(project::YOU_AUDIO);
     let session_id = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
 
+    // One clock for the segments and both audio files: `ms * 16` is the same moment in each.
+    let started = std::time::Instant::now();
     start_session(
+        started,
         channel_info.guild_name,
         channel_info.guild_id,
         channel_info.channel_name,
         Some(channel_info.channel_id),
         channel_info.channel_type,
         self_user_id.clone(),
-        user_labels.clone(),
-        buffer_ms,
+        user_labels,
+        segment_merge_buffer_ms.unwrap_or(1000),
         session_id,
-        live,
     );
 
-    let (loopback_buf, mic_buf, loopback_path, mic_path_buf) = if live {
-        *WAS_LIVE_RECORDING.lock().unwrap() = true;
-        let lb = Arc::new(Mutex::new(audio::AudioBuffer::new()));
-        let mb = Arc::new(Mutex::new(audio::AudioBuffer::new()));
-        let lb_task = lb.clone();
-        let mb_task = mb.clone();
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        set_live_segment_tx(tx);
-        *LIVE_TRANSCRIPT_TEXTS.lock().unwrap() = Vec::new();
-
-        let app_handle = app.clone();
-        let (model_path, remote_config) = match live_model {
-            Some(ModelChoice::Local(p)) => (Some(p.to_string_lossy().into_owned()), None),
-            Some(ModelChoice::Remote(c)) => (None, Some(c)),
-            None => (None, None),
-        };
-        let use_remote = remote_config.is_some();
-        let language_code = live_language_code.clone();
-        let app_live = app.clone();
-        let server_log = paths::log_file_path(&app)?.with_file_name("whisper-server-live.log");
-        let temp_dir = app_data_dir(&app).map(|d| d.join("transcribe_temp")).ok();
-
-        // Spawn periodic flush so solo speakers get segments (pending is flushed after buffer_ms)
-        tauri::async_runtime::spawn(async move {
-            let mut interval = tokio::time::interval(std::time::Duration::from_millis(500));
-            loop {
-                interval.tick().await;
-                if !*WAS_LIVE_RECORDING.lock().unwrap() {
-                    break;
-                }
-                flush_pending_if_elapsed();
-            }
-        });
-
-        tauri::async_runtime::spawn(async move {
-            let server = if use_remote {
-                None
-            } else {
-                let model = model_path.as_ref().filter(|p| std::path::Path::new(p).exists());
-                match (configured_engine(&app_live), model) {
-                    (Err(e), _) => {
-                        warn!("[live] {}", e);
-                        None
-                    }
-                    (Ok(Some(engine)), Some(m)) => {
-                        match WhisperServer::start(&engine, std::path::Path::new(m), &server_log).await {
-                            Ok(s) => Some(s),
-                            Err(e) => {
-                                warn!("[live] {}", e);
-                                None
-                            }
-                        }
-                    }
-                    (Ok(None), _) => {
-                        warn!("[live] No transcription engine installed. Transcribe once or download it in Settings.");
-                        None
-                    }
-                    (_, None) => {
-                        warn!("[live] Live model is missing: {:?}", model_path);
-                        None
-                    }
-                }
-            };
-            let lang = language_code.clone().unwrap_or_else(|| "auto".into());
-            while let Some(seg) = rx.recv().await {
-                debug!(
-                    "[live] segment received: {}..{} ms, user={}",
-                    seg.start_ms, seg.end_ms, seg.user_id
-                );
-                if seg.end_ms <= seg.start_ms {
-                    debug!("[live] skipping invalid segment (end <= start)");
-                    continue;
-                }
-                // Small delay so the capture buffer has time to receive samples (session and buffer
-                // can have a slight time offset since capture starts after session).
-                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-                let is_local = self_user_id.as_ref().map_or(false, |id| id == &seg.user_id);
-                let buf = if is_local { &mb_task } else { &lb_task };
-                let samples = {
-                    let guard = buf.lock().unwrap();
-                    guard.extract(seg.start_ms, seg.end_ms)
-                };
-                if samples.is_empty() {
-                    warn!("[live] extract returned empty for {}..{} ms (buffer may not have samples yet)", seg.start_ms, seg.end_ms);
-                    continue;
-                }
-                if transcription::rms(&samples) < SILENCE_RMS {
-                    continue;
-                }
-                let temp_dir = match &temp_dir {
-                    Some(d) => d.clone(),
-                    None => {
-                        warn!("[live] no temp_dir configured, skipping segment");
-                        continue;
-                    }
-                };
-                let _ = std::fs::create_dir_all(&temp_dir);
-                let seg_path = temp_dir.join(format!(
-                    "live_seg_{}.wav",
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .unwrap()
-                        .as_millis()
-                ));
-                if write_wav_from_samples(&seg_path, &samples).is_err() {
-                    warn!(
-                        "[live] failed to write WAV for segment {}..{} ms",
-                        seg.start_ms, seg.end_ms
-                    );
-                    continue;
-                }
-                let text = if use_remote {
-                    match &remote_config {
-                        Some(cfg) => transcribe_via_api(cfg, &seg_path).await.unwrap_or_default(),
-                        None => String::new(),
-                    }
-                } else if let Some(ref server) = server {
-                    match server.transcribe(&seg_path, &lang).await {
-                        Ok(r) => r.text,
-                        Err(e) => {
-                            warn!("[live] {}", e);
-                            String::new()
-                        }
-                    }
-                } else {
-                    String::new()
-                };
-                let idx = LIVE_TRANSCRIPT_TEXTS.lock().unwrap().len();
-                LIVE_TRANSCRIPT_TEXTS.lock().unwrap().push(text.clone());
-                debug!(
-                    "[live] emitted transcript-segment idx={} len={} preview={:?}",
-                    idx,
-                    text.len(),
-                    text.chars().take(50).collect::<String>()
-                );
-                let _ = app_handle.emit(
-                    "transcript-segment",
-                    serde_json::json!({ "segment": seg, "text": text, "index": idx }),
-                );
-                let _ = std::fs::remove_file(&seg_path);
-            }
-        });
-
-        (Some(lb), Some(mb), output_path.clone(), mic_path.clone())
-    } else {
-        (None, None, output_path.clone(), mic_path.clone())
-    };
-
-    let handle = match start_audio_capture(
-        std::path::Path::new(&loopback_path),
-        std::path::Path::new(&mic_path_buf),
-        &audio_sources.unwrap_or_default(),
-        loopback_buf,
-        mic_buf,
-    ) {
+    let handle = match start_audio_capture(&output_path, &mic_path, &audio_sources.unwrap_or_default(), started) {
         Ok(h) => h,
         Err(e) => {
+            stop_session(SessionAudioPaths::default());
             let _ = std::fs::remove_dir_all(&dir);
             return Err(e);
         }
     };
+    live::recording_started(
+        &app,
+        live::Tracks {
+            others: output_path.clone(),
+            mic: mic_path.clone(),
+            flushed: handle.flushed.clone(),
+            self_user_id,
+        },
+    );
     *AUDIO_HANDLE.lock().unwrap() = Some(handle);
     tray::set_recording(&app, true);
-    *SESSION_AUDIO_PATHS.lock().unwrap() = Some((output_path, mic_path));
-    if !live {
-        *WAS_LIVE_RECORDING.lock().unwrap() = false;
-    }
+    *SESSION_AUDIO_PATHS.lock().unwrap() = Some((
+        output_path.to_string_lossy().into_owned(),
+        mic_path.to_string_lossy().into_owned(),
+    ));
+    spawn_segment_tick(app);
     Ok(())
+}
+
+/// While recording: finishes a lone speaker's turn once the merge buffer has passed, and tells
+/// the window about each finished segment (`recording-segment`), so it shows who spoke.
+fn spawn_segment_tick(app: tauri::AppHandle) {
+    use std::sync::atomic::Ordering;
+    let id = RECORDING_ID.fetch_add(1, Ordering::SeqCst) + 1;
+    tauri::async_runtime::spawn(async move {
+        let mut sent = 0;
+        let mut interval = tokio::time::interval(std::time::Duration::from_millis(500));
+        while is_recording() && RECORDING_ID.load(Ordering::SeqCst) == id {
+            interval.tick().await;
+            flush_pending_if_elapsed();
+            let segments = finished_segments();
+            for seg in segments.iter().skip(sent) {
+                let _ = app.emit("recording-segment", seg);
+            }
+            sent = segments.len();
+        }
+    });
+}
+
+/// Switches transcription of the recording in progress on or off (see `live.rs`).
+#[tauri::command]
+fn set_live_transcription(
+    app: tauri::AppHandle,
+    on: bool,
+    model_id: String,
+    language_code: Option<String>,
+) -> Result<live::LiveState, String> {
+    live::set(&app, on, &model_id, language_code)
+}
+
+#[tauri::command]
+fn live_transcription_state() -> live::LiveState {
+    live::state()
 }
 
 fn dir_size(dir: &std::path::Path) -> u64 {
@@ -415,11 +304,20 @@ async fn measure_audio_level_command(mic: bool, device_id: Option<String>) -> Re
         .map_err(|e| e.to_string())?
 }
 
+/// A segment picked by its start and end time.
+#[derive(serde::Deserialize, serde::Serialize, Clone)]
+struct SegmentKey {
+    start_ms: u64,
+    end_ms: u64,
+}
+
 /// The recording just stopped, saved to `path`.
 #[derive(serde::Serialize)]
 struct StoppedRecording {
     path: String,
     state: SessionState,
+    /// With transcription on at Stop: the segments it hadn't done yet, to finish now.
+    untranscribed: Vec<SegmentKey>,
 }
 
 /// Stops recording, waits for the audio files and saves `recording.json` next to them.
@@ -431,6 +329,7 @@ async fn stop_recording(app: tauri::AppHandle) -> Result<Option<StoppedRecording
 }
 
 fn stop_and_save(app: &tauri::AppHandle) -> Result<Option<StoppedRecording>, String> {
+    let live = live::recording_stopped(app);
     let paths = SESSION_AUDIO_PATHS.lock().unwrap().take();
     tray::set_recording(app, false);
     let handle = AUDIO_HANDLE.lock().unwrap().take();
@@ -440,33 +339,28 @@ fn stop_and_save(app: &tauri::AppHandle) -> Result<Option<StoppedRecording>, Str
             warn!("[audio] {}", e);
         }
     }
-    clear_live_segment_tx();
-    let was_live = *WAS_LIVE_RECORDING.lock().unwrap();
-    *WAS_LIVE_RECORDING.lock().unwrap() = false;
-    let mut state = paths.and_then(|(loopback, microphone)| {
+    let Some(mut state) = paths.and_then(|(loopback, microphone)| {
         stop_session(SessionAudioPaths {
             loopback: Some(loopback),
             microphone: Some(microphone),
         })
-    });
-    if was_live {
-        let texts = std::mem::take(&mut *LIVE_TRANSCRIPT_TEXTS.lock().unwrap());
-        if let Some(ref mut s) = state {
-            let mut texts = texts;
-            while texts.len() < s.segments.len() {
-                texts.push(String::new());
-            }
-            s.live_transcript_texts = Some(texts.clone());
-            s.transcript_texts = texts;
-        }
-    }
-    match state {
-        Some(state) => {
-            let path = auto_save_project(&state)?;
-            Ok(Some(StoppedRecording { path, state }))
-        }
-        None => Ok(None),
-    }
+    }) else {
+        return Ok(None);
+    };
+    let text = |seg: &SessionSegment| live.texts.get(&(seg.start_ms, seg.end_ms));
+    state.transcript_texts = state.segments.iter().map(|seg| text(seg).cloned().unwrap_or_default()).collect();
+    let untranscribed = if live.was_on {
+        state
+            .segments
+            .iter()
+            .filter(|seg| text(seg).is_none())
+            .map(|seg| SegmentKey { start_ms: seg.start_ms, end_ms: seg.end_ms })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let path = auto_save_project(&state)?;
+    Ok(Some(StoppedRecording { path, state, untranscribed }))
 }
 
 #[tauri::command]
@@ -710,16 +604,39 @@ fn setting_json(app: &tauri::AppHandle, key: &str) -> serde_json::Value {
     app.store("settings.json").ok().and_then(|s| s.get(key)).unwrap_or_default()
 }
 
+/// Why a transcription can't run, and what the window offers to fix it (by `code`).
+#[derive(Debug, Clone, serde::Serialize)]
+struct Blocker {
+    /// "no-model", "model-missing", "remote-source", "engine", "no-engine"
+    code: &'static str,
+    message: String,
+    /// The model to download, for "model-missing".
+    model: Option<String>,
+}
+
+impl Blocker {
+    fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Self { code, message: message.into(), model: None }
+    }
+}
+
+impl From<Blocker> for String {
+    fn from(b: Blocker) -> String {
+        b.message
+    }
+}
+
 /// Finds a model by its id in Settings' model registry. Models not in the registry are looked
 /// for among the downloaded ones.
-fn resolve_model(app: &tauri::AppHandle, id: &str) -> Result<ModelChoice, String> {
+fn resolve_model(app: &tauri::AppHandle, id: &str) -> Result<ModelChoice, Blocker> {
     if id.trim().is_empty() {
-        return Err("Select a model in Settings for transcription.".into());
+        return Err(Blocker::new("no-model", "No model is chosen for this language."));
     }
     let registry = setting_json(app, "model_registry");
     let entry = registry.as_array().into_iter().flatten().find(|m| m["id"].as_str() == Some(id));
     let str_of = |v: &serde_json::Value, k: &str| v[k].as_str().map(str::trim).unwrap_or("").to_string();
     if let Some(entry) = entry.filter(|e| e["type"].as_str() == Some("remote")) {
+        let no_source = || Blocker::new("remote-source", format!("The remote source for {id} has no address."));
         let sources = setting_json(app, "remote_sources");
         let source = sources
             .as_array()
@@ -727,10 +644,10 @@ fn resolve_model(app: &tauri::AppHandle, id: &str) -> Result<ModelChoice, String
             .flatten()
             .find(|s| s["id"] == entry["sourceId"])
             .filter(|s| !str_of(s, "host").is_empty())
-            .ok_or("Set up a remote API source in Settings.")?;
+            .ok_or_else(no_source)?;
         let model = str_of(entry, "modelName");
         if model.is_empty() {
-            return Err("Set up a remote API source in Settings.".into());
+            return Err(no_source());
         }
         let host = str_of(source, "host").trim_end_matches('/').to_string();
         let path = match str_of(source, "transcriptionPath") {
@@ -741,16 +658,37 @@ fn resolve_model(app: &tauri::AppHandle, id: &str) -> Result<ModelChoice, String
         let key = Some(str_of(source, "apiKey")).filter(|k| !k.is_empty());
         return Ok(ModelChoice::Remote(RemoteTranscriptionConfig::new(format!("{host}{path}"), model, key)));
     }
-    resolve_model_path(&models_dir(app)?, id)
-        .map(ModelChoice::Local)
-        .ok_or_else(|| format!("Download the {id} model in Settings, or pick a remote model for this language."))
+    let dir = models_dir(app).map_err(|e| Blocker::new("model-missing", e))?;
+    resolve_model_path(&dir, id).map(ModelChoice::Local).ok_or_else(|| Blocker {
+        code: "model-missing",
+        message: format!("The {id} model isn't downloaded."),
+        model: Some(id.to_string()),
+    })
 }
 
-/// A segment picked by its start and end time.
-#[derive(serde::Deserialize)]
-struct SegmentKey {
-    start_ms: u64,
-    end_ms: u64,
+/// What stops transcription with these models, if anything: the same checks a transcription
+/// makes before it starts, so the buttons and the job can't disagree.
+#[tauri::command]
+fn transcription_blocker(app: tauri::AppHandle, model_ids: Vec<String>) -> Option<Blocker> {
+    let mut local = false;
+    for id in &model_ids {
+        match resolve_model(&app, id) {
+            Err(b) => return Some(b),
+            Ok(ModelChoice::Local(_)) => local = true,
+            Ok(ModelChoice::Remote(_)) => {}
+        }
+    }
+    if !local {
+        return None;
+    }
+    match configured_engine(&app) {
+        Err(e) => Some(Blocker::new("engine", e)),
+        // Automatic with nothing installed downloads the CPU engine where there is one.
+        Ok(None) if !EngineKind::available().contains(&EngineKind::Cpu) => {
+            Some(Blocker::new("no-engine", transcription::INSTALL_HINT))
+        }
+        Ok(_) => None,
+    }
 }
 
 /// Texts are written to the recording this often, so a long job shows progress on disk.
@@ -1028,6 +966,9 @@ pub fn run() {
             get_channel_info_command,
             start_recording,
             stop_recording,
+            set_live_transcription,
+            live_transcription_state,
+            transcription_blocker,
             save_project_command,
             load_project_command,
             list_projects_with_meta_command,

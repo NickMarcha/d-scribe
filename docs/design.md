@@ -873,6 +873,8 @@ Moved out of this phase, to where they are first needed: the backend task list (
 
 ### 2. Transcribe while recording
 
+Built so far: one clock shared by the session and both WAV files; `WavRecorder` flushes every 100 ms and publishes how many samples are on disk, so the follower reads the WAV itself (`buffer.rs` is gone). `live.rs` is the follower: a switch with backfill, oldest turn first, texts keyed by start and end. `recording-segment` comes from a 500 ms tick in `lib.rs`. `stop_recording` places the follower's texts and returns the turns it hadn't reached as `untranscribed`, which `recorder.ts` finishes as a normal `transcribe_recording` job with `only`. `transcription_blocker` backs the notices (`Blocked.tsx`) on Start, Transcribe, the switch and re-transcribe. Language slots keep the `language_slots` key and the names `regularModel` / optional `liveModel` (the rename to `languages` and `language_id` on recordings waits for phase 6, where the queue needs them). AI and Play blockers come with the workspace in phase 3.
+
 - Recorder: `finished_segments`, `Notify`, flush tick always on, `recording-segment`. One clock.
 - Audio: flush and flushed count, raw PCM reads, delete `buffer.rs`.
 - `transcription/live.rs`, `set_live_transcription`, `live-transcription-state`.

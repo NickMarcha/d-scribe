@@ -110,6 +110,8 @@ export class FakeBackend {
   controlled: Set<string>;
   /** Returned by `stop_recording`. */
   nextRecording: SessionState | null = null;
+  /** Turns `stop_recording` reports as not transcribed yet (live transcription was on). */
+  nextUntranscribed: { start_ms: number; end_ms: number }[] = [];
   /** Path `stop_recording` saves the recording under. */
   autoSavePath: (state: SessionState) => string = (state) => recordingPath(state.session_id);
   /** Per-command overrides; take precedence over the built-in handlers. */
@@ -349,7 +351,7 @@ export class FakeBackend {
         const path = this.autoSavePath(state);
         this.projects.set(path, clone(state));
         if (!this.saved.has(path)) this.saved.set(path, false);
-        return { path, state };
+        return { path, state, untranscribed: this.nextUntranscribed };
       }
       case "export_transcript":
         return null;
@@ -357,6 +359,10 @@ export class FakeBackend {
       // models and engines
       case "list_installed_model_names_command":
         return [...this.installedModels];
+      case "transcription_blocker":
+        return this.blocker(args.modelIds as string[]);
+      case "set_live_transcription":
+        return { on: args.on, starting: false, waiting: 0, behindMs: 0, error: null };
       case "list_remote_models_command":
         return [];
       case "engine_status_command":
@@ -375,6 +381,28 @@ export class FakeBackend {
       default:
         return null;
     }
+  }
+
+  /** The backend's `transcription_blocker`: the same checks, against this fake's state. */
+  private blocker(modelIds: string[]) {
+    const registry = (this.settings.model_registry as { id: string; type: string; sourceId?: string; modelName?: string }[]) ?? [];
+    const sources = (this.settings.remote_sources as { id: string; host: string }[]) ?? [];
+    let local = false;
+    for (const id of modelIds) {
+      if (!id.trim()) return { code: "no-model", message: "No model is chosen for this language.", model: null };
+      const entry = registry.find((m) => m.id === id);
+      if (entry?.type === "remote") {
+        if (!entry.modelName || !sources.find((s) => s.id === entry.sourceId)?.host.trim())
+          return { code: "remote-source", message: `The remote source for ${id} has no address.`, model: null };
+      } else if (!this.installedModels.includes(id)) {
+        return { code: "model-missing", message: `The ${id} model isn't downloaded.`, model: id };
+      } else {
+        local = true;
+      }
+    }
+    if (local && !this.engine.active && !this.engine.available.includes("cpu"))
+      return { code: "no-engine", message: "No transcription engine found.", model: null };
+    return null;
   }
 
   private store(op: string, args: Args): unknown {

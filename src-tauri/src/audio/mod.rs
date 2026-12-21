@@ -8,7 +8,6 @@
 // The stub backend for systems without one never feeds a track.
 #![cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 
-mod buffer;
 mod wav;
 
 #[cfg(windows)]
@@ -23,12 +22,10 @@ mod backend;
 #[path = "unsupported.rs"]
 mod backend;
 
-pub use buffer::AudioBuffer;
-
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, Instant};
 use wav::WavRecorder;
@@ -112,6 +109,8 @@ pub fn list_audio_devices() -> Result<AudioDevices, String> {
 /// Handle to control an active audio capture session.
 pub struct AudioCaptureHandle {
     stop_flag: Arc<AtomicBool>,
+    /// Samples readable in each file so far: [others, mic].
+    pub flushed: [Arc<AtomicU64>; 2],
     /// Each recording thread sends once its WAV file is finished.
     finished: mpsc::Receiver<()>,
 }
@@ -122,40 +121,43 @@ const FINISH_TIMEOUT: Duration = Duration::from_secs(10);
 type CaptureFn = fn(&Source, &AtomicBool, &mut dyn Track) -> Result<(), String>;
 
 /// Start recording the other participants and the microphone into two WAV files. Returns an
-/// error if a chosen device can't be opened. With live transcription, samples also go to the
-/// given buffers.
+/// error if a chosen device can't be opened. `started` is the recording's clock: both files
+/// start at it, so `ms * 16` is the same moment in each, and in the segments.
 pub fn start_audio_capture(
     output_path: &Path,
     mic_path: &Path,
     sources: &AudioSources,
-    loopback_buffer: Option<Arc<Mutex<AudioBuffer>>>,
-    mic_buffer: Option<Arc<Mutex<AudioBuffer>>>,
+    started: Instant,
 ) -> Result<AudioCaptureHandle, String> {
     start_with(
         backend::capture,
         [
-            (Source::new(false, sources.others_device_id.clone()), output_path.to_path_buf(), loopback_buffer),
-            (Source::new(true, sources.mic_device_id.clone()), mic_path.to_path_buf(), mic_buffer),
+            (Source::new(false, sources.others_device_id.clone()), output_path.to_path_buf()),
+            (Source::new(true, sources.mic_device_id.clone()), mic_path.to_path_buf()),
         ],
+        started,
         Duration::from_secs(10),
     )
 }
 
 fn start_with(
     capture: CaptureFn,
-    tracks: [(Source, PathBuf, Option<Arc<Mutex<AudioBuffer>>>); 2],
+    tracks: [(Source, PathBuf); 2],
+    started: Instant,
     open_timeout: Duration,
 ) -> Result<AudioCaptureHandle, String> {
     let stop_flag = Arc::new(AtomicBool::new(false));
     let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
+    let flushed = [Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0))];
 
     let (finished_tx, finished) = mpsc::channel::<()>();
-    for (source, path, buffer) in tracks {
+    for (i, (source, path)) in tracks.into_iter().enumerate() {
         let stop = stop_flag.clone();
         let ready = ready_tx.clone();
         let finished_tx = finished_tx.clone();
+        let flushed = flushed[i].clone();
         thread::spawn(move || {
-            let mut track = FileTrack { path, buffer, ready: Some(ready), recorder: None };
+            let mut track = FileTrack { path, started, flushed, ready: Some(ready), recorder: None };
             let captured = capture(&source, &stop, &mut track);
             let finished = track.recorder.take().map_or(Ok(()), WavRecorder::finish);
             if let Err(e) = captured.and(finished) {
@@ -179,7 +181,7 @@ fn start_with(
             return Err(e);
         }
     }
-    Ok(AudioCaptureHandle { stop_flag, finished })
+    Ok(AudioCaptureHandle { stop_flag, flushed, finished })
 }
 
 /// Stops recording and waits until both WAV files are finished, so they can be read right away.
@@ -199,7 +201,8 @@ pub fn stop_audio_capture(handle: AudioCaptureHandle) -> Result<(), String> {
 /// A track recorded to a WAV file.
 struct FileTrack {
     path: PathBuf,
-    buffer: Option<Arc<Mutex<AudioBuffer>>>,
+    started: Instant,
+    flushed: Arc<AtomicU64>,
     /// Reports the outcome of opening; taken once used.
     ready: Option<mpsc::Sender<Result<(), String>>>,
     recorder: Option<WavRecorder>,
@@ -207,7 +210,7 @@ struct FileTrack {
 
 impl Track for FileTrack {
     fn opened(&mut self) -> Result<(), String> {
-        self.recorder = Some(WavRecorder::create(&self.path, self.buffer.take())?);
+        self.recorder = Some(WavRecorder::create(&self.path, self.started, self.flushed.clone())?);
         if let Some(ready) = self.ready.take() {
             let _ = ready.send(Ok(()));
         }
@@ -278,10 +281,10 @@ mod tests {
         hound::WavReader::open(path).unwrap().samples::<i16>().map(|s| s.unwrap()).collect()
     }
 
-    fn tracks(dir: &Path, sources: &AudioSources) -> [(Source, PathBuf, Option<Arc<Mutex<AudioBuffer>>>); 2] {
+    fn tracks(dir: &Path, sources: &AudioSources) -> [(Source, PathBuf); 2] {
         [
-            (Source::new(false, sources.others_device_id.clone()), dir.join("others.wav"), None),
-            (Source::new(true, sources.mic_device_id.clone()), dir.join("you.wav"), None),
+            (Source::new(false, sources.others_device_id.clone()), dir.join("others.wav")),
+            (Source::new(true, sources.mic_device_id.clone()), dir.join("you.wav")),
         ]
     }
 
@@ -315,7 +318,7 @@ mod tests {
     #[test]
     fn records_both_tracks_until_stopped() {
         let dir = temp_dir();
-        let handle = start_with(beeping, tracks(&dir, &AudioSources::default()), Duration::from_secs(5)).unwrap();
+        let handle = start_with(beeping, tracks(&dir, &AudioSources::default()), Instant::now(), Duration::from_secs(5)).unwrap();
         thread::sleep(Duration::from_millis(100));
         stop_audio_capture(handle).unwrap();
         // Stop returns once both files are finished: they read without waiting.
@@ -337,7 +340,7 @@ mod tests {
         }
         let dir = temp_dir();
         let sources = AudioSources { mic_device_id: Some("gone".into()), others_device_id: None };
-        let err = start_with(mic_missing, tracks(&dir, &sources), Duration::from_secs(5)).err().unwrap();
+        let err = start_with(mic_missing, tracks(&dir, &sources), Instant::now(), Duration::from_secs(5)).err().unwrap();
         assert_eq!(err, "The microphone chosen in Settings was not found.");
         assert!(!dir.join("you.wav").exists());
         // The other track was stopped and its file finished.
@@ -352,7 +355,7 @@ mod tests {
             }
             Ok(())
         }
-        let err = start_with(hangs, tracks(&temp_dir(), &AudioSources::default()), Duration::from_millis(100))
+        let err = start_with(hangs, tracks(&temp_dir(), &AudioSources::default()), Instant::now(), Duration::from_millis(100))
             .err()
             .unwrap();
         assert_eq!(err, "Audio device did not respond");
@@ -397,7 +400,7 @@ mod tests {
             Ok(())
         }
         let dir = temp_dir();
-        let handle = start_with(discord_late, tracks(&dir, &AudioSources::default()), Duration::from_secs(5)).unwrap();
+        let handle = start_with(discord_late, tracks(&dir, &AudioSources::default()), Instant::now(), Duration::from_secs(5)).unwrap();
         thread::sleep(Duration::from_millis(100));
         stop_audio_capture(handle).unwrap();
         let path = dir.join("others.wav");

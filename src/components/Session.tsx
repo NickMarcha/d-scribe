@@ -8,11 +8,11 @@ import { PlaybackBar } from "./PlaybackBar";
 import { Transcript, type Speaker } from "./Transcript";
 import { AiPanel } from "./AiPanel";
 import { Menu } from "./Menu";
-import { useTasks } from "../tasks";
-import { downloadModel as downloadSharedModel, useInstalledModels } from "../installed";
 import { getSetting, setSetting, useSetting } from "../settingsStore";
 import { RecordingsOverview, placeLabel } from "./RecordingsOverview";
 import { DEFAULT_LANGUAGE_SLOTS, type LanguageSlot } from "../types";
+import { Blocked } from "./Blocked";
+import { transcriptionBlocker, type Blocker } from "../blockers";
 import { setStatus, useStatus } from "../status";
 import {
   change,
@@ -29,7 +29,17 @@ import {
 } from "../recordings/docs";
 import { deleteRecording, refreshRecordings, retention, setSaved, useRecordings } from "../recordings/list";
 import { runAiPrompt, useAiRuns } from "../recordings/ai";
-import { isRecording, onStopped, startRecording, stopRecording, useRecorder, useRecorderEvents } from "../recorder";
+import {
+  isRecording,
+  onStopped,
+  setLive,
+  startRecording,
+  stopRecording,
+  textKey,
+  useRecorder,
+  useRecorderEvents,
+  type LiveState,
+} from "../recorder";
 import * as player from "../player";
 import { transcribe, useTranscribing } from "../transcribe";
 import "./Session.css";
@@ -41,7 +51,6 @@ import "./Session.css";
 export type SessionView = "recordings" | "recording";
 
 type RegistryModel = { id: string; type: "integrated" | "remote"; sourceId?: string; modelName?: string };
-type RemoteSource = { id: string; name: string; host: string; transcriptionPath?: string; apiKey?: string };
 
 export function Session({ view }: { view: SessionView }) {
   /** The recording open in the list view. */
@@ -64,11 +73,10 @@ export function Session({ view }: { view: SessionView }) {
   const savedSlots = useSetting<LanguageSlot[]>("language_slots");
   const languageSlots = savedSlots && savedSlots.length > 0 ? savedSlots : DEFAULT_LANGUAGE_SLOTS;
   const [selectedLanguageId, setSelectedLanguageId] = useState("en");
-  const remoteSources = useSetting<RemoteSource[]>("remote_sources") ?? [];
   const modelRegistry = useSetting<RegistryModel[]>("model_registry") ?? [];
-  const installedModels = useInstalledModels();
-  const tasks = useTasks();
   const [retranscribeModelId, setRetranscribeModelId] = useState("");
+  /** Why the control just clicked can't run, shown under it. */
+  const [blocker, setBlocker] = useState<{ where: "start" | "live" | "transcribe"; blocker: Blocker } | null>(null);
 
   const openPathRef = useRef(openPath);
   openPathRef.current = openPath;
@@ -148,26 +156,6 @@ export function Session({ view }: { view: SessionView }) {
   const selectedSlot = languageSlots.find((s) => s.id === selectedLanguageId) ?? languageSlots[0];
   const regularModelId = selectedSlot?.regularModel ?? "";
 
-  function getModelType(modelId: string): "integrated" | "remote" | null {
-    return modelRegistry.find((m) => m.id === modelId)?.type ?? null;
-  }
-
-  /** A remote model whose source has no address can't run. */
-  function remoteSourceMissing(modelId: string) {
-    const entry = modelRegistry.find((m) => m.id === modelId);
-    if (entry?.type !== "remote") return false;
-    const source = remoteSources.find((s) => s.id === entry.sourceId);
-    return !entry.modelName || !source?.host.trim();
-  }
-
-  /** First local model the selected language needs that isn't downloaded yet. */
-  const missingModel =
-    installedModels == null
-      ? null
-      : ([regularModelId, selectedSlot?.englishModel].find(
-          (id) => id && getModelType(id) === "integrated" && !installedModels.includes(id),
-        ) ?? null);
-
   async function backToRecordings() {
     const path = openPathRef.current;
     if (path) {
@@ -240,6 +228,12 @@ export function Session({ view }: { view: SessionView }) {
     if (!openPath || !session || running || !selectedSlot) return;
     const title = session.title || session.session_id;
     setStatus("");
+    setBlocker(null);
+    const why = await transcriptionBlocker([selectedSlot.regularModel, selectedSlot.englishModel]);
+    if (why) {
+      setBlocker({ where: "transcribe", blocker: why });
+      return;
+    }
     try {
       await transcribe(openPath, selectedSlot);
       setStatus(openPathRef.current === openPath ? "Transcription complete." : `Transcription of ${title} is done.`);
@@ -251,21 +245,29 @@ export function Session({ view }: { view: SessionView }) {
   async function retranscribeSegment(index: number) {
     const segment = session?.segments[index];
     if (!openPath || !segment || running || !selectedSlot) return;
+    const modelId = retranscribeModelId || regularModelId;
+    const why = await transcriptionBlocker([modelId]);
+    if (why) {
+      setBlocker({ where: "transcribe", blocker: why });
+      return;
+    }
     try {
-      await transcribe(openPath, selectedSlot, { segment, modelId: retranscribeModelId || regularModelId });
+      await transcribe(openPath, selectedSlot, { segment, modelId });
     } catch (e) {
       setStatus(`Transcription failed: ${e}`);
     }
   }
 
-  async function downloadModel(modelName: string) {
-    setStatus("");
-    try {
-      const path = await downloadSharedModel(modelName);
-      setStatus(`Model downloaded to ${path}`);
-    } catch (e) {
-      setStatus(`Download failed: ${e}`);
-    }
+  async function start() {
+    setBlocker(null);
+    const why = await startRecording({ slot: selectedSlot, startedBy: "you" });
+    if (why) setBlocker({ where: "start", blocker: why });
+  }
+
+  async function switchLive(on: boolean) {
+    setBlocker(null);
+    const why = await setLive(on);
+    if (why) setBlocker({ where: "live", blocker: why });
   }
 
   async function exportTranscript(format: "srt" | "vtt") {
@@ -344,6 +346,10 @@ export function Session({ view }: { view: SessionView }) {
   const liveSpeakers: Speaker[] = [...new Map(rec.segments.map((seg) => [seg.user_id, seg.speaker_name ?? seg.user_id]))].map(
     ([id, name]) => ({ id, name }),
   );
+  const liveSegments = [...rec.segments].sort((a, b) => a.start_ms - b.start_ms);
+  const liveTexts = liveSegments.map((seg) => rec.texts[textKey(seg)] ?? "");
+  const notice = (where: "start" | "live" | "transcribe") =>
+    blocker?.where === where ? <Blocked blocker={blocker.blocker} onClose={() => setBlocker(null)} /> : null;
   const showRecording = view === "recording" && rec.recording;
   const busyTranscribing = running !== null;
   const transcribingThis = running?.path === openPath && running?.segment === null;
@@ -351,7 +357,6 @@ export function Session({ view }: { view: SessionView }) {
     running && running.path === openPath && running.segment
       ? segments.findIndex((s) => s.start_ms === running.segment!.start_ms && s.end_ms === running.segment!.end_ms)
       : -1;
-  const canTranscribe = !remoteSourceMissing(regularModelId);
   const aiRun = openPath ? aiRuns[openPath] : undefined;
 
   return (
@@ -361,20 +366,28 @@ export function Session({ view }: { view: SessionView }) {
           <div className="session-head" ref={headRef}>
             <div className="session-head-row">
               <span className="recording-indicator">● Recording</span>
-              <span className="session-title">{rec.live ? "Live transcript" : "Who is speaking"}</span>
+              <span className="session-title">{rec.live.on ? "Transcript so far" : "Who is speaking"}</span>
               <div className="session-head-actions">
+                <label className="switch">
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    checked={rec.live.on}
+                    onChange={(e) => switchLive(e.target.checked)}
+                  />
+                  Transcribe while recording
+                </label>
                 <button type="button" className="stop-btn" onClick={stopRecording}>
                   Stop recording
                 </button>
               </div>
             </div>
+            <p className="field-hint">{liveHint(rec.live)}</p>
+            {notice("live")}
             {status && <p className="session-status">{status}</p>}
-            {!rec.live && (
-              <p className="field-hint">Transcribe the recording after you stop it, or use Start live recording next time to see text as people speak.</p>
-            )}
           </div>
           <Transcript
-            data={{ segments: rec.segments, texts: rec.texts }}
+            data={{ segments: liveSegments, texts: liveTexts }}
             activeIndex={null}
             editable={false}
             speakers={liveSpeakers}
@@ -415,29 +428,15 @@ export function Session({ view }: { view: SessionView }) {
           </div>
           <div className="button-row">
             {!rec.recording && (
-              <>
-                <button type="button" onClick={() => startRecording({ live: false, slot: selectedSlot, startedBy: "you" })}>
-                  Start recording
-                </button>
-                <button
-                  type="button"
-                  onClick={() => startRecording({ live: true, slot: selectedSlot, startedBy: "you" })}
-                  disabled={remoteSourceMissing(selectedSlot?.liveModel ?? "")}
-                  title="Transcribe while recording. Pick a live model in Settings first."
-                >
-                  Start live recording
-                </button>
-              </>
+              <button type="button" onClick={start}>
+                Start recording
+              </button>
             )}
             <button type="button" onClick={loadProject}>
               Open file
             </button>
           </div>
-          {!rec.recording && (
-            <p className="field-hint" style={{ marginTop: "0.5rem" }}>
-              Live recording transcribes each segment as it ends. Set up a live model or remote API in Settings first.
-            </p>
-          )}
+          {notice("start")}
           <RecordingsOverview
             projects={projects}
             retentionDays={retentionShown.days}
@@ -482,7 +481,6 @@ export function Session({ view }: { view: SessionView }) {
                   {session.title && `${place}, `}
                   {new Date(session.created_at * 1000).toLocaleString()}
                 </span>
-                {session.live_mode_enabled && <span className="meta-badge">Live</span>}
               </span>
             )}
             <div className="session-head-actions">
@@ -498,19 +496,9 @@ export function Session({ view }: { view: SessionView }) {
                   </option>
                 ))}
               </select>
-              {missingModel ? (
-                <button
-                  type="button"
-                  onClick={() => downloadModel(missingModel)}
-                  disabled={busyTranscribing || tasks.some((t) => t.id === `model:${missingModel}`)}
-                >
-                  {tasks.some((t) => t.id === `model:${missingModel}`) ? `Downloading ${missingModel}...` : `Download ${missingModel}`}
-                </button>
-              ) : (
-                <button type="button" onClick={transcribeSession} disabled={busyTranscribing || !canTranscribe}>
-                  {transcribingThis ? "Transcribing..." : "Transcribe"}
-                </button>
-              )}
+              <button type="button" onClick={transcribeSession} disabled={busyTranscribing}>
+                {transcribingThis ? "Transcribing..." : "Transcribe"}
+              </button>
               <button
                 type="button"
                 className={isSaved ? "active" : ""}
@@ -574,6 +562,7 @@ export function Session({ view }: { view: SessionView }) {
             duration={playback.duration}
             hasAudio={!!(session.audio_paths?.loopback || session.audio_paths?.microphone)}
           />
+          {notice("transcribe")}
           {status && <p className="session-status">{status}</p>}
         </div>
       )}
@@ -637,6 +626,16 @@ export function Session({ view }: { view: SessionView }) {
       {status && !session && !showRecording && <p className="status">{status}</p>}
     </div>
   );
+}
+
+/** What transcription is doing while recording, in one line. */
+function liveHint(live: LiveState) {
+  if (live.error) return `Transcription stopped: ${live.error}`;
+  if (!live.on) return "Turn on Transcribe while recording to see text as people speak, or transcribe after you stop.";
+  if (live.starting) return "Loading the model...";
+  if (live.waiting === 0) return "Up to date.";
+  const behind = live.behindMs >= 60_000 ? `${Math.round(live.behindMs / 60_000)} min` : `${Math.round(live.behindMs / 1000)} s`;
+  return `${behind} behind, ${live.waiting} ${live.waiting === 1 ? "turn" : "turns"} waiting.`;
 }
 
 /** The player's state, for the recording at `path` (stopped and at 0 when another one is loaded). */

@@ -3,11 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
-
-lazy_static::lazy_static! {
-    pub static ref SEGMENT_FLUSH_TX: Mutex<Option<tokio::sync::mpsc::UnboundedSender<SessionSegment>>> = Mutex::new(None);
-}
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 /// A single segment of speech from a speaker.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -33,16 +29,11 @@ pub struct SessionState {
     /// Discord channel type: 1=dm, 2=guild_voice, 3=group_dm
     #[serde(default)]
     pub channel_type: Option<u8>,
-    #[serde(default)]
-    pub live_mode_enabled: bool,
     pub self_user_id: Option<String>,
     #[serde(default)]
     pub user_labels: std::collections::HashMap<String, String>,
     pub segments: Vec<SessionSegment>,
     pub transcript_texts: Vec<String>,
-    /// Original live transcription output, preserved when re-transcribing or manually editing.
-    #[serde(default)]
-    pub live_transcript_texts: Option<Vec<String>>,
     pub audio_paths: SessionAudioPaths,
     /// Results of AI prompts run on this transcript, oldest first.
     #[serde(default)]
@@ -70,7 +61,9 @@ struct PendingSegment {
 }
 
 struct ActiveSession {
-    start_time: SystemTime,
+    /// The recording's clock, shared with both audio files.
+    started: Instant,
+    created_at: SystemTime,
     segments: Vec<SessionSegment>,
     user_labels: HashMap<String, String>,
     self_user_id: Option<String>,
@@ -79,7 +72,6 @@ struct ActiveSession {
     channel_name: Option<String>,
     channel_id: Option<String>,
     channel_type: Option<u8>,
-    live_mode_enabled: bool,
     open_segments: HashMap<String, u64>, // user_id -> start_ms
     pending_cooldown: HashMap<String, PendingSegment>, // user_id -> pending (waiting to see if they speak again)
     segment_merge_buffer_ms: u64, // min silence (ms) before splitting; e.g. 1000 = merge if gap < 1s
@@ -90,27 +82,25 @@ lazy_static::lazy_static! {
     static ref ACTIVE_SESSION: Mutex<Option<ActiveSession>> = Mutex::new(None);
 }
 
-fn elapsed_ms_since(start: SystemTime) -> u64 {
-    SystemTime::now()
-        .duration_since(start)
-        .unwrap_or_default()
-        .as_millis() as u64
+fn elapsed_ms_since(start: Instant) -> u64 {
+    start.elapsed().as_millis() as u64
 }
 
-/// Set the channel for real-time segment flushes. Call before start_session when using live transcription.
-pub fn set_live_segment_tx(tx: tokio::sync::mpsc::UnboundedSender<SessionSegment>) {
-    *SEGMENT_FLUSH_TX.lock().unwrap() = Some(tx);
+/// Segments finished so far, in the order they finished (not sorted by start).
+pub fn finished_segments() -> Vec<SessionSegment> {
+    ACTIVE_SESSION.lock().unwrap().as_ref().map(|s| s.segments.clone()).unwrap_or_default()
 }
 
-/// Clear the live segment channel. Call when stopping recording.
-pub fn clear_live_segment_tx() {
-    *SEGMENT_FLUSH_TX.lock().unwrap() = None;
+/// Milliseconds since the recording started, or None when nothing is being recorded.
+pub fn elapsed_ms() -> Option<u64> {
+    ACTIVE_SESSION.lock().unwrap().as_ref().map(|s| elapsed_ms_since(s.started))
 }
 
 /// Start a new recording session.
 /// `segment_merge_buffer_ms`: min silence (ms) before splitting segments; e.g. 1000 = merge if gap < 1s.
-/// `session_id`: the recording's folder name.
+/// `session_id`: the recording's folder name. `started`: the clock the audio files follow.
 pub fn start_session(
+    started: Instant,
     guild_name: Option<String>,
     guild_id: Option<String>,
     channel_name: Option<String>,
@@ -120,10 +110,10 @@ pub fn start_session(
     user_labels: HashMap<String, String>,
     segment_merge_buffer_ms: u64,
     session_id: String,
-    live_mode_enabled: bool,
 ) {
     let session = ActiveSession {
-        start_time: SystemTime::now(),
+        started,
+        created_at: SystemTime::now(),
         segments: Vec::new(),
         user_labels,
         self_user_id,
@@ -132,7 +122,6 @@ pub fn start_session(
         channel_name,
         channel_id,
         channel_type,
-        live_mode_enabled,
         open_segments: HashMap::new(),
         pending_cooldown: HashMap::new(),
         segment_merge_buffer_ms: segment_merge_buffer_ms.max(1),
@@ -146,7 +135,7 @@ pub fn start_session(
 pub fn flush_pending_if_elapsed() {
     let mut guard = ACTIVE_SESSION.lock().unwrap();
     if let Some(ref mut session) = *guard {
-        let elapsed = elapsed_ms_since(session.start_time);
+        let elapsed = elapsed_ms_since(session.started);
         let buffer = session.segment_merge_buffer_ms;
         let to_flush: Vec<String> = session
             .pending_cooldown
@@ -161,7 +150,6 @@ pub fn flush_pending_if_elapsed() {
 }
 
 /// Flush a pending segment to the segments list.
-/// Sends to SEGMENT_FLUSH_TX if set (for real-time transcription).
 fn flush_pending(session: &mut ActiveSession, user_id: &str) {
     if let Some(pending) = session.pending_cooldown.remove(user_id) {
         let speaker_name = session.user_labels.get(user_id).cloned();
@@ -171,12 +159,7 @@ fn flush_pending(session: &mut ActiveSession, user_id: &str) {
             user_id: pending.user_id,
             speaker_name,
         };
-        session.segments.push(seg.clone());
-        if let Ok(guard) = SEGMENT_FLUSH_TX.lock() {
-            if let Some(tx) = guard.as_ref() {
-                let _ = tx.send(seg);
-            }
-        }
+        session.segments.push(seg);
     }
 }
 
@@ -185,7 +168,7 @@ fn flush_pending(session: &mut ActiveSession, user_id: &str) {
 pub fn record_speaking_event(is_start: bool, user_id: String) {
     let mut guard = ACTIVE_SESSION.lock().unwrap();
     if let Some(ref mut session) = *guard {
-        let elapsed = elapsed_ms_since(session.start_time);
+        let elapsed = elapsed_ms_since(session.started);
         let buffer = session.segment_merge_buffer_ms;
 
         if is_start {
@@ -251,7 +234,7 @@ pub fn stop_session(audio_paths: SessionAudioPaths) -> Option<SessionState> {
             flush_pending(&mut session, &user_id);
         }
         for (user_id, start_ms) in session.open_segments.drain() {
-            let elapsed = elapsed_ms_since(session.start_time);
+            let elapsed = elapsed_ms_since(session.started);
             let speaker_name = session.user_labels.get(&user_id).cloned();
             session.segments.push(SessionSegment {
                 start_ms,
@@ -262,7 +245,7 @@ pub fn stop_session(audio_paths: SessionAudioPaths) -> Option<SessionState> {
         }
 
         let created_at = session
-            .start_time
+            .created_at
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
@@ -274,12 +257,10 @@ pub fn stop_session(audio_paths: SessionAudioPaths) -> Option<SessionState> {
             channel_name: session.channel_name,
             channel_id: session.channel_id,
             channel_type: session.channel_type,
-            live_mode_enabled: session.live_mode_enabled,
             self_user_id: session.self_user_id,
             user_labels: session.user_labels,
             segments: session.segments,
             transcript_texts: vec![], // Filled by transcription or manual edit
-            live_transcript_texts: None, // Filled by lib when stopping live recording
             title: None,
             audio_paths,
             ai_outputs: Vec::new(),

@@ -4,7 +4,9 @@ import { getSetting } from "./settingsStore";
 import { bytesProgress, runTask } from "./tasks";
 import { refreshEngineStatus } from "./installed";
 import { flushDoc } from "./recordings/docs";
-import type { LanguageSlot, SegmentText, SessionSegment } from "./types";
+import type { LanguageSlot, SegmentText } from "./types";
+
+type Key = { start_ms: number; end_ms: number };
 
 /**
  * Transcription jobs. One whisper run at a time: a second would only slow the first down. The
@@ -13,8 +15,8 @@ import type { LanguageSlot, SegmentText, SessionSegment } from "./types";
  */
 export interface Running {
   path: string;
-  /** The one segment being re-transcribed, or null for the whole recording. */
-  segment: { start_ms: number; end_ms: number } | null;
+  /** The one segment being re-transcribed, or null for the whole recording (or several turns). */
+  segment: Key | null;
 }
 
 const running = createStore<Running | null>(null);
@@ -28,18 +30,20 @@ async function modelLabel(id: string) {
 }
 
 /**
- * Transcribes the recording at `path` with the language's regular model, or only `segment` with
- * `modelId`. Throws the backend's reason when it can't run.
+ * Transcribes the recording at `path` with the language's regular model. With `segment`, only
+ * that turn; with `only`, those turns (what live transcription didn't reach). Throws the
+ * backend's reason when it can't run.
  */
 export async function transcribe(
   path: string,
   slot: LanguageSlot,
-  opts: { segment?: SessionSegment; modelId?: string } = {},
+  opts: { segment?: Key; only?: Key[]; modelId?: string } = {},
 ): Promise<SegmentText[]> {
   if (running.get()) throw new Error("A transcription is already running");
   const modelId = opts.modelId || slot.regularModel;
-  const englishModelId = opts.segment ? undefined : slot.englishModel;
+  const englishModelId = opts.segment || opts.only ? undefined : slot.englishModel;
   const segment = opts.segment ? { start_ms: opts.segment.start_ms, end_ms: opts.segment.end_ms } : null;
+  const only = segment ? [segment] : (opts.only ?? null);
   running.set({ path, segment });
   try {
     // The backend reads the recording from disk, so save edits first (a split segment, say).
@@ -49,7 +53,7 @@ export async function transcribe(
       modelId,
       englishModelId: englishModelId ?? null,
       languageCode: slot.languageCode,
-      only: segment ? [segment] : null,
+      only,
     };
     if (segment) return await invoke<SegmentText[]>("transcribe_recording", args);
     const main = await modelLabel(modelId);
@@ -57,7 +61,7 @@ export async function transcribe(
     const remote = main !== modelId;
     return await runTask(
       "transcribe",
-      remote ? `Starting ${models}` : `Loading ${models}`,
+      opts.only ? `Finishing the transcript with ${models}` : remote ? `Starting ${models}` : `Loading ${models}`,
       [
         {
           event: "transcribe-progress",

@@ -4,27 +4,49 @@ import { listen } from "@tauri-apps/api/event";
 import { createStore } from "./store";
 import { getSetting } from "./settingsStore";
 import { setStatus } from "./status";
-import type { LanguageSlot, SessionSegment, SessionState } from "./types";
+import { transcriptionBlocker, type Blocker } from "./blockers";
+import { transcribe } from "./transcribe";
+import { DEFAULT_LANGUAGE_SLOTS, liveModelOf, type LanguageSlot, type SessionSegment, type SessionState } from "./types";
+
+/** Transcribing while recording (the backend's `LiveState`). */
+export interface LiveState {
+  on: boolean;
+  /** The model is still loading. */
+  starting: boolean;
+  /** Finished turns not transcribed yet. */
+  waiting: number;
+  behindMs: number;
+  error: string | null;
+}
 
 /** The recording in progress. */
 export interface RecorderState {
   recording: boolean;
-  /** Transcribes as it goes. */
-  live: boolean;
   /** "you" clicked Start, or auto-record started it. */
   startedBy: "you" | "auto" | null;
-  /** Segments and texts so far (live recordings only). */
+  /** Finished turns so far, in the order they finished. */
   segments: SessionSegment[];
-  texts: string[];
+  /** Live texts by "start-end". */
+  texts: Record<string, string>;
+  live: LiveState;
+  /** The language transcribed in while recording. */
+  slot: LanguageSlot | null;
 }
 
-const recorder = createStore<RecorderState>({ recording: false, live: false, startedBy: null, segments: [], texts: [] });
+const OFF: LiveState = { on: false, starting: false, waiting: 0, behindMs: 0, error: null };
+const IDLE: RecorderState = { recording: false, startedBy: null, segments: [], texts: {}, live: OFF, slot: null };
+
+const recorder = createStore<RecorderState>(IDLE);
 export const useRecorder = recorder.use;
 export const isRecording = () => recorder.get().recording;
+
+export const textKey = (s: { start_ms: number; end_ms: number }) => `${s.start_ms}-${s.end_ms}`;
 
 export interface Stopped {
   path: string;
   state: SessionState;
+  /** Turns live transcription hadn't done when it stopped (empty when it was off). */
+  untranscribed: { start_ms: number; end_ms: number }[];
 }
 
 /** Told about a stopped recording before the recorder state changes, so screens can still tell where you were. */
@@ -36,68 +58,107 @@ export function onStopped(fn: (stopped: Stopped) => void) {
   };
 }
 
-/** Starts recording. Returns whether it started; the reason it didn't goes to the status line. */
-export async function startRecording(opts: { live: boolean; slot: LanguageSlot | undefined; startedBy: "you" | "auto" }) {
+/**
+ * Starts recording. Returns null if it started, else why not. With "Transcribe while recording"
+ * on in Settings, transcription starts with it (if it can run; the recording starts anyway).
+ */
+export async function startRecording(opts: { slot: LanguageSlot | undefined; startedBy: "you" | "auto" }): Promise<Blocker | null> {
   setStatus("Starting...");
   try {
     await invoke("start_recording", {
       segmentMergeBufferMs: (await getSetting<number>("segment_merge_buffer_ms")) ?? 1000,
-      liveRealtime: opts.live,
-      liveModelId: opts.live ? (opts.slot?.liveModel ?? "") : null,
-      liveLanguageCode: opts.live ? (opts.slot?.languageCode ?? null) : null,
       audioSources: {
         micDeviceId: (await getSetting<string>("mic_device_id")) || null,
         othersDeviceId: (await getSetting<string>("others_device_id")) || null,
       },
     });
-    recorder.set({ recording: true, live: opts.live, startedBy: opts.startedBy, segments: [], texts: [] });
-    setStatus(opts.live ? "Recording with live transcription. Text appears as people speak." : "Recording. Join a voice channel and speak.");
-    return true;
   } catch (e) {
-    setStatus(`Failed to start: ${e}`);
-    return false;
+    setStatus("");
+    const message = String(e);
+    return { code: message.startsWith("Not connected to Discord") ? "discord" : "start", message };
+  }
+  recorder.set({ ...IDLE, recording: true, startedBy: opts.startedBy, slot: opts.slot ?? null });
+  setStatus("");
+  if (opts.slot && (await getSetting<boolean>("transcribe_while_recording"))) {
+    const blocker = await setLive(true);
+    if (blocker) setStatus(`Not transcribing while recording: ${blocker.message}`);
+  }
+  return null;
+}
+
+/** Switches transcription of the recording in progress on or off. Returns why it can't run, if so. */
+export async function setLive(on: boolean): Promise<Blocker | null> {
+  const { slot } = recorder.get();
+  if (on) {
+    if (!slot) return { code: "no-model", message: "No language is chosen for this recording." };
+    const blocker = await transcriptionBlocker([liveModelOf(slot)]);
+    if (blocker) return blocker;
+  }
+  try {
+    const live = await invoke<LiveState>("set_live_transcription", {
+      on,
+      modelId: slot ? liveModelOf(slot) : "",
+      languageCode: slot?.languageCode ?? null,
+    });
+    recorder.set((s) => ({ ...s, live }));
+    return null;
+  } catch (e) {
+    return { code: "start", message: String(e) };
   }
 }
 
-/** Stops and saves the recording. The backend writes `recording.json` before this returns. */
+/**
+ * Stops and saves the recording (the backend writes `recording.json` before this returns). If
+ * transcription was on, the turns it hadn't reached are finished right after.
+ */
 export async function stopRecording(): Promise<Stopped | null> {
   setStatus("Stopping...");
+  const slot = recorder.get().slot;
+  let stopped: Stopped | null;
   try {
-    const stopped = await invoke<Stopped | null>("stop_recording");
-    if (stopped) stopListeners.forEach((fn) => fn(stopped));
-    recorder.set({ recording: false, live: false, startedBy: null, segments: [], texts: [] });
-    return stopped;
+    stopped = await invoke<Stopped | null>("stop_recording");
   } catch (e) {
     setStatus(`Failed to stop: ${e}`);
     return null;
   }
+  setStatus("");
+  if (stopped) stopListeners.forEach((fn) => fn(stopped!));
+  recorder.set(IDLE);
+  if (stopped && slot && stopped.untranscribed.length > 0) {
+    const { path, untranscribed } = stopped;
+    transcribe(path, slot, { only: untranscribed, modelId: liveModelOf(slot) }).catch((e) =>
+      setStatus(`Could not finish the transcript: ${e}`),
+    );
+  }
+  return stopped;
 }
 
 /** How long you can be alone in the channel before an automatic recording stops. */
 const AUTO_STOP_GRACE_MS = 60_000;
 
 /**
- * Live texts as they arrive, and auto-record: start when you are in a voice channel with
+ * Turns and live texts as they arrive, and auto-record: start when you are in a voice channel with
  * someone else; stop when you leave it or have been alone for AUTO_STOP_GRACE_MS. Only stops
  * recordings it started. After a manual Stop it waits until you leave that channel.
  */
 export function useRecorderEvents() {
   useEffect(() => {
-    const unlisten = listen<{ segment: SessionSegment; text: string; index: number }>("transcript-segment", (evt) => {
-      if (!recorder.get().recording) return;
-      const { segment, text, index } = evt.payload;
-      recorder.set((s) => {
-        const segments = [...s.segments];
-        const texts = [...s.texts];
-        while (segments.length <= index) segments.push(segment);
-        while (texts.length <= index) texts.push("");
-        segments[index] = segment;
-        texts[index] = text;
-        return { ...s, segments, texts };
-      });
-    });
+    const unlisteners = [
+      listen<SessionSegment>("recording-segment", (e) => {
+        if (!recorder.get().recording) return;
+        recorder.set((s) => ({ ...s, segments: [...s.segments, e.payload] }));
+      }),
+      listen<{ start_ms: number; end_ms: number; text: string }>("transcript-segment", (e) => {
+        if (!recorder.get().recording) return;
+        recorder.set((s) => ({ ...s, texts: { ...s.texts, [textKey(e.payload)]: e.payload.text } }));
+      }),
+      listen<LiveState>("live-transcription-state", (e) => {
+        if (!recorder.get().recording) return;
+        recorder.set((s) => ({ ...s, live: e.payload }));
+      }),
+    ];
     return () => {
-      unlisten.then((fn) => fn());
+      unlisteners.forEach((u) => u.then((fn) => fn()));
     };
   }, []);
 
@@ -133,7 +194,10 @@ export function useRecorderEvents() {
 
         if (recording || !channelId || !withOthers || auto.skipChannelId === channelId) return;
         if (!(await getSetting<boolean>("auto_record"))) return;
-        if (await startRecording({ live: false, slot: undefined, startedBy: "auto" })) {
+        const slots = await getSetting<LanguageSlot[]>("language_slots");
+        const languageId = await getSetting<string>("selected_language_id");
+        const slot = slots?.find((l) => l.id === languageId) ?? slots?.[0] ?? DEFAULT_LANGUAGE_SLOTS[0];
+        if (!(await startRecording({ slot, startedBy: "auto" }))) {
           auto.channelId = channelId;
           auto.aloneSince = null;
           setStatus(`Recording started automatically in ${info?.channel_name || "the call"}.`);
