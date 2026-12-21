@@ -14,7 +14,11 @@ pub use ipc::discord_running;
 pub use events::{ChannelInfo, SpeakingEvent};
 
 use lazy_static::lazy_static;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+
+/// You are muted or deafened in the channel, so your voice doesn't reach the call.
+static SELF_SILENCED: AtomicBool = AtomicBool::new(false);
 
 lazy_static! {
     static ref CHANNEL_INFO: Mutex<Option<ChannelInfo>> = Mutex::new(None);
@@ -30,11 +34,25 @@ pub fn is_rpc_connected() -> bool {
 }
 
 pub fn set_channel_info(info: ChannelInfo) {
+    let silenced = info.self_user_id.as_ref().and_then(|id| info.voice.get(id)).is_some_and(|f| f.silenced());
+    set_self_silenced(silenced);
     *CHANNEL_INFO.lock().unwrap() = Some(info);
 }
 
 pub fn clear_channel_info() {
+    set_self_silenced(false);
     *CHANNEL_INFO.lock().unwrap() = None;
+}
+
+fn set_self_silenced(silenced: bool) {
+    if SELF_SILENCED.swap(silenced, Ordering::SeqCst) != silenced {
+        log::info!("[discord-rpc] You are {} in Discord", if silenced { "muted" } else { "no longer muted" });
+    }
+}
+
+/// You are muted or deafened in your voice channel. Cheap; read for every block of mic audio.
+pub fn self_silenced() -> bool {
+    SELF_SILENCED.load(Ordering::SeqCst)
 }
 
 pub fn get_channel_info() -> Option<ChannelInfo> {

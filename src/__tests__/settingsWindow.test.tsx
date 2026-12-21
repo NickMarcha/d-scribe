@@ -54,6 +54,15 @@ describe("settings window", () => {
     expect(screen.getByRole("switch", { name: "Record automatically" })).toBeChecked();
   });
 
+  it("leaving out your microphone while muted is on by default and can be turned off", async () => {
+    const backend = defaultBackend();
+    const user = await renderSettingsWindow();
+    const toggle = screen.getByRole("switch", { name: /record my microphone while I.m muted/ });
+    expect(toggle).toBeChecked();
+    await user.click(toggle);
+    await waitFor(() => expect(backend.settings.silence_mic_when_muted).toBe(false));
+  });
+
   it("typing quickly keeps every character", async () => {
     const backend = defaultBackend();
     const user = await renderSettingsWindow();

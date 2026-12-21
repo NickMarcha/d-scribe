@@ -67,13 +67,8 @@ export function onStopped(fn: (stopped: Stopped) => void) {
 export async function startRecording(opts: { slot: LanguageSlot | undefined; startedBy: "you" | "auto" }): Promise<Blocker | null> {
   setStatus("Starting...");
   try {
-    await invoke("start_recording", {
-      segmentMergeBufferMs: (await getSetting<number>("segment_merge_buffer_ms")) ?? 1000,
-      audioSources: {
-        micDeviceId: (await getSetting<string>("mic_device_id")) || null,
-        othersDeviceId: (await getSetting<string>("others_device_id")) || null,
-      },
-    });
+    // The backend reads the recording settings (devices, merge buffer, muted mic) itself.
+    await invoke("start_recording");
   } catch (e) {
     setStatus("");
     const message = String(e);

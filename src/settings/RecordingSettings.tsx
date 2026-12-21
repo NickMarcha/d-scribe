@@ -4,12 +4,14 @@ import { openPath } from "@tauri-apps/plugin-opener";
 import { enable as enableAutostart, disable as disableAutostart, isEnabled as isAutostartEnabled } from "@tauri-apps/plugin-autostart";
 import { setAutoRecord, setAutoTranscribe, useAutoRecord, useAutoTranscribe } from "../automation";
 import { setStatus } from "../status";
+import { setSetting, useSetting } from "../settingsStore";
 import { NumberSetting } from "./fields";
 
 /** Segments, how long unsaved recordings are kept, the folder, and what happens on its own. */
 export function RecordingSettings() {
   const autoRecord = useAutoRecord();
   const transcribeWhileRecording = useAutoTranscribe();
+  const silenceWhenMuted = useSetting<boolean>("silence_mic_when_muted") ?? true;
   const [startAtLogin, setStartAtLogin] = useState(false);
   const [recordingsDir, setRecordingsDir] = useState("");
 
@@ -38,6 +40,21 @@ export function RecordingSettings() {
         <span className="field-hint">
           Turns on transcription when a recording starts, also an automatic one. You can turn it off or on during
           the call. It keeps the graphics card or processor busy for the whole call.
+        </span>
+      </div>
+      <div className="form-group">
+        <label className="switch">
+          <input
+            type="checkbox"
+            role="switch"
+            checked={silenceWhenMuted}
+            onChange={(e) => setSetting("silence_mic_when_muted", e.target.checked).catch((err) => setStatus(`Could not save: ${err}`))}
+          />
+          Don&apos;t record my microphone while I&apos;m muted
+        </label>
+        <span className="field-hint">
+          While you are muted or deafened in Discord, your track is recorded as silence, so what you say to the room
+          stays out of the recording. Takes effect from the next recording.
         </span>
       </div>
       <div className="form-group">

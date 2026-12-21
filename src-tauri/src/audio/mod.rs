@@ -40,6 +40,9 @@ pub struct AudioSources {
     pub others_device_id: Option<String>,
 }
 
+/// Says whether the microphone should be recorded as silence right now (you're muted in Discord).
+pub type MicSilenced = fn() -> bool;
+
 #[derive(Serialize)]
 pub struct AudioDevice {
     pub id: String,
@@ -123,11 +126,14 @@ type CaptureFn = fn(&Source, &AtomicBool, &mut dyn Track) -> Result<(), String>;
 /// Start recording the other participants and the microphone into two WAV files. Returns an
 /// error if a chosen device can't be opened. `started` is the recording's clock: both files
 /// start at it, so `ms * 16` is the same moment in each, and in the segments.
+/// `mic_silenced` is asked for every block of microphone audio; while it says yes, the block is
+/// written as zeros, so the file keeps its length.
 pub fn start_audio_capture(
     output_path: &Path,
     mic_path: &Path,
     sources: &AudioSources,
     started: Instant,
+    mic_silenced: MicSilenced,
 ) -> Result<AudioCaptureHandle, String> {
     start_with(
         backend::capture,
@@ -137,6 +143,7 @@ pub fn start_audio_capture(
         ],
         started,
         Duration::from_secs(10),
+        mic_silenced,
     )
 }
 
@@ -145,6 +152,7 @@ fn start_with(
     tracks: [(Source, PathBuf); 2],
     started: Instant,
     open_timeout: Duration,
+    mic_silenced: MicSilenced,
 ) -> Result<AudioCaptureHandle, String> {
     let stop_flag = Arc::new(AtomicBool::new(false));
     let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
@@ -157,7 +165,8 @@ fn start_with(
         let finished_tx = finished_tx.clone();
         let flushed = flushed[i].clone();
         thread::spawn(move || {
-            let mut track = FileTrack { path, started, flushed, ready: Some(ready), recorder: None };
+            let silenced = matches!(source, Source::Mic(_)).then_some(mic_silenced);
+            let mut track = FileTrack { path, started, flushed, ready: Some(ready), recorder: None, silenced };
             let captured = capture(&source, &stop, &mut track);
             let finished = track.recorder.take().map_or(Ok(()), WavRecorder::finish);
             if let Err(e) = captured.and(finished) {
@@ -206,6 +215,8 @@ struct FileTrack {
     /// Reports the outcome of opening; taken once used.
     ready: Option<mpsc::Sender<Result<(), String>>>,
     recorder: Option<WavRecorder>,
+    /// For the microphone: while this says yes, samples are written as zeros.
+    silenced: Option<MicSilenced>,
 }
 
 impl Track for FileTrack {
@@ -220,6 +231,7 @@ impl Track for FileTrack {
     fn audio(&mut self, samples: Option<&[i16]>) -> Result<(), String> {
         let rec = self.recorder.as_mut().ok_or("Audio arrived before the source was open")?;
         match samples {
+            Some(s) if self.silenced.is_some_and(|silenced| silenced()) => rec.write(&vec![0; s.len()]),
             Some(s) => rec.write(s),
             None => rec.pad_to_now(),
         }
@@ -307,6 +319,20 @@ mod tests {
         }
     }
 
+    const NEVER: MicSilenced = || false;
+
+    #[test]
+    fn the_mic_is_written_as_silence_while_muted() {
+        let dir = temp_dir();
+        let handle = start_with(beeping, tracks(&dir, &AudioSources::default()), Instant::now(), Duration::from_secs(5), || true)
+            .unwrap();
+        thread::sleep(Duration::from_millis(50));
+        stop_audio_capture(handle).unwrap();
+        let mic = samples(&dir.join("you.wav"));
+        assert!(mic.len() >= 50 * 16 && mic.iter().all(|&x| x == 0), "the mic is silent but keeps its length");
+        assert!(samples(&dir.join("others.wav")).contains(&1000), "the others are recorded as usual");
+    }
+
     #[test]
     fn empty_device_ids_mean_the_defaults() {
         let sources = AudioSources { mic_device_id: Some(String::new()), others_device_id: Some("spk".into()) };
@@ -318,7 +344,7 @@ mod tests {
     #[test]
     fn records_both_tracks_until_stopped() {
         let dir = temp_dir();
-        let handle = start_with(beeping, tracks(&dir, &AudioSources::default()), Instant::now(), Duration::from_secs(5)).unwrap();
+        let handle = start_with(beeping, tracks(&dir, &AudioSources::default()), Instant::now(), Duration::from_secs(5), NEVER).unwrap();
         thread::sleep(Duration::from_millis(100));
         stop_audio_capture(handle).unwrap();
         // Stop returns once both files are finished: they read without waiting.
@@ -343,7 +369,7 @@ mod tests {
         }
         let dir = temp_dir();
         let sources = AudioSources { mic_device_id: Some("gone".into()), others_device_id: None };
-        let err = start_with(mic_missing, tracks(&dir, &sources), Instant::now(), Duration::from_secs(5)).err().unwrap();
+        let err = start_with(mic_missing, tracks(&dir, &sources), Instant::now(), Duration::from_secs(5), NEVER).err().unwrap();
         assert_eq!(err, "The microphone chosen in Settings was not found.");
         assert!(!dir.join("you.wav").exists());
         // The other track was stopped and its file finished.
@@ -358,7 +384,7 @@ mod tests {
             }
             Ok(())
         }
-        let err = start_with(hangs, tracks(&temp_dir(), &AudioSources::default()), Instant::now(), Duration::from_millis(100))
+        let err = start_with(hangs, tracks(&temp_dir(), &AudioSources::default()), Instant::now(), Duration::from_millis(100), NEVER)
             .err()
             .unwrap();
         assert_eq!(err, "Audio device did not respond");
@@ -403,7 +429,7 @@ mod tests {
             Ok(())
         }
         let dir = temp_dir();
-        let handle = start_with(discord_late, tracks(&dir, &AudioSources::default()), Instant::now(), Duration::from_secs(5)).unwrap();
+        let handle = start_with(discord_late, tracks(&dir, &AudioSources::default()), Instant::now(), Duration::from_secs(5), NEVER).unwrap();
         thread::sleep(Duration::from_millis(100));
         stop_audio_capture(handle).unwrap();
         let path = dir.join("others.wav");

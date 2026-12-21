@@ -159,12 +159,9 @@ fn open_settings_window(app: tauri::AppHandle, section: Option<String>) -> Resul
     tray::open_settings_window(&app, section).map_err(|e| e.to_string())
 }
 
+/// Starts recording the call you're in, with the recording settings from settings.json.
 #[tauri::command]
-fn start_recording(
-    app: tauri::AppHandle,
-    segment_merge_buffer_ms: Option<u64>,
-    audio_sources: Option<AudioSources>,
-) -> Result<(), String> {
+fn start_recording(app: tauri::AppHandle) -> Result<(), String> {
     if is_recording() {
         return Err("Already recording.".into());
     }
@@ -204,11 +201,18 @@ fn start_recording(
         user_labels,
         channel_info.participants,
         channel_info.voice,
-        segment_merge_buffer_ms.unwrap_or(1000),
+        setting_json(&app, "segment_merge_buffer_ms").as_u64().unwrap_or(1000),
         session_id,
     );
 
-    let handle = match start_audio_capture(&output_path, &mic_path, &audio_sources.unwrap_or_default(), started) {
+    let audio_sources = AudioSources {
+        mic_device_id: Some(setting_str(&app, "mic_device_id")),
+        others_device_id: Some(setting_str(&app, "others_device_id")),
+    };
+    // On by default: while you're muted in Discord, your microphone is recorded as silence.
+    let mic_silenced: audio::MicSilenced =
+        if setting_json(&app, "silence_mic_when_muted").as_bool().unwrap_or(true) { discord_rpc::self_silenced } else { || false };
+    let handle = match start_audio_capture(&output_path, &mic_path, &audio_sources, started, mic_silenced) {
         Ok(h) => h,
         Err(e) => {
             stop_session(SessionAudioPaths::default());

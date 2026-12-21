@@ -31,6 +31,13 @@ pub struct VoiceFlags {
     pub suppress: bool,
 }
 
+impl VoiceFlags {
+    /// Their voice doesn't reach the call.
+    pub fn silenced(&self) -> bool {
+        self.self_mute || self.self_deaf || self.mute || self.deaf || self.suppress
+    }
+}
+
 /// What happened in the call, on the recording's clock.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CallEvent {
