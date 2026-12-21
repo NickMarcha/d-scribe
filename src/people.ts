@@ -16,6 +16,8 @@ export interface Person {
   alias?: string | null;
   first_seen?: number;
   last_seen?: number;
+  /** Your own account: kept for its name and picture, not listed. */
+  you?: boolean;
 }
 
 export type People = Record<string, Person>;

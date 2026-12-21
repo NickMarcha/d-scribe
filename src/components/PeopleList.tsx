@@ -26,7 +26,7 @@ export function PeopleList() {
       }
     }
     for (const [id, p] of Object.entries(all))
-      if (!byId.has(id)) byId.set(id, { id, count: 0, last: p.last_seen ?? 0 });
+      if (!p.you && !byId.has(id)) byId.set(id, { id, count: 0, last: p.last_seen ?? 0 });
     return [...byId.values()]
       .map((row) => ({
         ...row,

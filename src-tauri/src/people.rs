@@ -42,6 +42,9 @@ pub struct Person {
     pub first_seen: u64,
     #[serde(default)]
     pub last_seen: u64,
+    /// Your own account: kept for its name and picture, left out of the People list.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub you: bool,
 }
 
 pub type People = HashMap<String, Person>;
@@ -101,7 +104,13 @@ fn now() -> u64 {
 
 /// Applies what Discord says about these people (names, nickname in `guild_id`, avatar).
 /// Returns true when anything changed.
-pub fn apply_seen(people: &mut People, seen: &HashMap<String, Participant>, guild_id: Option<&str>, at: u64) -> bool {
+pub fn apply_seen(
+    people: &mut People,
+    seen: &HashMap<String, Participant>,
+    guild_id: Option<&str>,
+    self_id: Option<&str>,
+    at: u64,
+) -> bool {
     let mut changed = false;
     for (id, p) in seen {
         let person = people.entry(id.clone()).or_insert_with(|| {
@@ -121,6 +130,7 @@ pub fn apply_seen(people: &mut People, seen: &HashMap<String, Participant>, guil
         if let (Some(guild), Some(nick)) = (guild_id, &p.nick) {
             person.nicks.insert(guild.to_string(), nick.clone());
         }
+        person.you = Some(id.as_str()) == self_id;
         if *person != before || person.last_seen == 0 {
             person.last_seen = at;
             changed = true;
@@ -129,15 +139,13 @@ pub fn apply_seen(people: &mut People, seen: &HashMap<String, Participant>, guil
     changed
 }
 
-/// Records the people in a call (not you). Called when a recording starts and when someone new
-/// shows up.
+/// Records the people in a call, you marked as `you`. Called when a recording starts and when
+/// someone new shows up.
 pub fn seen(app: &AppHandle, seen: &HashMap<String, Participant>, guild_id: Option<&str>, self_id: Option<&str>) {
-    let seen: HashMap<String, Participant> =
-        seen.iter().filter(|(id, _)| Some(id.as_str()) != self_id).map(|(k, v)| (k.clone(), v.clone())).collect();
     if seen.is_empty() {
         return;
     }
-    if let Err(e) = update(app, |people| apply_seen(people, &seen, guild_id, now())) {
+    if let Err(e) = update(app, |people| apply_seen(people, seen, guild_id, self_id, now())) {
         log::warn!("Could not update people.json: {e}");
     }
 }
@@ -229,15 +237,20 @@ mod tests {
             "201".to_string(),
             Participant { username: Some("alex_b".into()), global_name: Some("Alex".into()), nick: Some("Ops Alex".into()), avatar: None },
         );
-        assert!(apply_seen(&mut people, &seen, Some("g1"), 10));
+        assert!(apply_seen(&mut people, &seen, Some("g1"), Some("100"), 10));
         people.get_mut("201").unwrap().alias = Some("Alexander".into());
-        assert!(!apply_seen(&mut people, &seen, Some("g1"), 20), "nothing new");
+        assert!(!apply_seen(&mut people, &seen, Some("g1"), Some("100"), 20), "nothing new");
         seen.get_mut("201").unwrap().global_name = Some("Lex".into());
-        assert!(apply_seen(&mut people, &seen, Some("g1"), 30));
+        assert!(apply_seen(&mut people, &seen, Some("g1"), Some("100"), 30));
         let p = &people["201"];
         assert_eq!(p.global_name.as_deref(), Some("Lex"));
         assert_eq!(p.alias.as_deref(), Some("Alexander"));
         assert_eq!(p.nicks.get("g1").map(String::as_str), Some("Ops Alex"));
         assert_eq!((p.first_seen, p.last_seen), (10, 30));
+        assert!(!p.you);
+
+        seen.insert("100".to_string(), Participant { username: Some("me".into()), ..Participant::default() });
+        assert!(apply_seen(&mut people, &seen, None, Some("100"), 40));
+        assert!(people["100"].you, "your own account is kept, marked as you");
     }
 }

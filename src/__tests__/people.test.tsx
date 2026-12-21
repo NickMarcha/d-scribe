@@ -70,13 +70,15 @@ describe("renaming", () => {
 
 describe("people list", () => {
   it("lists the people you recorded and opens a tab per person", async () => {
-    const backend = defaultBackend({ people: { u2: { username: "bob_k", global_name: "Bob" } } });
+    const backend = defaultBackend({
+      people: { u2: { username: "bob_k", global_name: "Bob" }, u1: { username: "alice", global_name: "Alice", you: true } },
+    });
     const user = await renderApp();
     await user.click(screen.getByRole("button", { name: "People" }));
 
     const bob = await within(sidebar()).findByRole("button", { name: /^Bob/ });
     expect(bob).toHaveTextContent("1 recording");
-    // You aren't in your own list.
+    // You aren't in your own list, though people.json keeps your account for its picture.
     expect(within(sidebar()).queryByRole("button", { name: /^Alice/ })).toBeNull();
     // Dan is only in a recording, not in people.json yet, and still listed.
     expect(within(sidebar()).getByRole("button", { name: /^Dan/ })).toBeInTheDocument();
@@ -128,6 +130,13 @@ describe("pictures", () => {
     expect(pictures().some((src) => src.includes("cache/avatars/u2/old1.png"))).toBe(true);
     expect(pictures().some((src) => src.includes("new2"))).toBe(false);
     expect(screen.getAllByText("A").some((el) => el.classList.contains("avatar--initials"))).toBe(true);
+  });
+
+  it("your own picture shows in recordings that didn't store who was in the call", async () => {
+    defaultBackend({ people: { u1: { username: "alice", global_name: "Alice", avatar: "me1", you: true } } });
+    const user = await renderApp();
+    await openRecording(user, /Alpha server/);
+    expect(pictures().some((src) => src.includes("cache/avatars/u1/me1.png"))).toBe(true);
   });
 
   it("a picture that isn't downloaded yet shows initials until the backend has it", async () => {
