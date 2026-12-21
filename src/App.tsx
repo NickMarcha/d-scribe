@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { Group, Panel, Separator, useDefaultLayout } from "react-resizable-panels";
+import { Group, Panel, Separator, useDefaultLayout, usePanelRef } from "react-resizable-panels";
 import { TopBar } from "./components/TopBar";
 import { Sidebar } from "./components/Sidebar";
 import { DetailPanel } from "./components/DetailPanel";
@@ -65,35 +65,55 @@ function App() {
 
   const showSidebar = ws.sidebarOpen && !ws.narrow;
   const showDetails = ws.panelOpen && !ws.narrow && hasDetails();
-  const shell = useDefaultLayout({
-    id: "d-scribe-shell",
-    panelIds: ["sidebar", "main", "details"].filter((id) => (id !== "sidebar" || showSidebar) && (id !== "details" || showDetails)),
-    storage: localStorage,
-  });
+  // Both side columns stay in the layout and collapse when hidden, so hiding one (a tab without
+  // details, like Search) leaves the other at the width you gave it.
+  const shell = useDefaultLayout({ id: "d-scribe-shell", storage: localStorage });
+  const sidebarPanel = usePanelRef();
+  const detailsPanel = usePanelRef();
+  useEffect(() => {
+    const p = sidebarPanel.current;
+    if (p && p.isCollapsed() === showSidebar) showSidebar ? p.expand() : p.collapse();
+  }, [showSidebar]);
+  useEffect(() => {
+    const p = detailsPanel.current;
+    if (p && p.isCollapsed() === showDetails) showDetails ? p.expand() : p.collapse();
+  }, [showDetails]);
 
   return (
     <div className="app">
       <TopBar updater={updater} />
       <Group className="shell" orientation="horizontal" {...shell}>
-        {showSidebar && (
-          <>
-            <Panel id="sidebar" defaultSize="300px" minSize="240px" maxSize="420px" className="shell-sidebar">
-              <Sidebar />
-            </Panel>
-            <Separator className="shell-separator" />
-          </>
-        )}
+        <Panel
+          id="sidebar"
+          panelRef={sidebarPanel}
+          defaultSize="300px"
+          minSize="240px"
+          maxSize="420px"
+          collapsible
+          collapsedSize={0}
+          groupResizeBehavior="preserve-pixel-size"
+          className="shell-sidebar"
+        >
+          {showSidebar && <Sidebar />}
+        </Panel>
+        <Separator className={`shell-separator${showSidebar ? "" : " shell-separator--hidden"}`} disabled={!showSidebar} />
         <Panel id="main" minSize="320px" className="shell-main">
           {ready && ws.layout && <Panes />}
         </Panel>
-        {showDetails && (
-          <>
-            <Separator className="shell-separator" />
-            <Panel id="details" defaultSize="300px" minSize="260px" maxSize="420px" className="shell-details">
-              <DetailPanel />
-            </Panel>
-          </>
-        )}
+        <Separator className={`shell-separator${showDetails ? "" : " shell-separator--hidden"}`} disabled={!showDetails} />
+        <Panel
+          id="details"
+          panelRef={detailsPanel}
+          defaultSize="300px"
+          minSize="260px"
+          maxSize="420px"
+          collapsible
+          collapsedSize={0}
+          groupResizeBehavior="preserve-pixel-size"
+          className="shell-details"
+        >
+          {showDetails && <DetailPanel />}
+        </Panel>
       </Group>
       {ws.overlay && (
         <div className="overlay-backdrop" onClick={closeOverlay}>

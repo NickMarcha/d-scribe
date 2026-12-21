@@ -332,6 +332,11 @@ button.active:hover:not(:disabled) {
   inset: 0 -3px;
 }
 
+/* Beside a collapsed column there is nothing to drag. */
+.shell-separator--hidden {
+  display: none;
+}
+
 .shell-separator:hover,
 .shell-separator[data-separator-state="drag"] {
   background: var(--accent);
