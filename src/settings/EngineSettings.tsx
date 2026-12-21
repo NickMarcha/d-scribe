@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { load } from "@tauri-apps/plugin-store";
+import { emit } from "@tauri-apps/api/event";
+import { setSetting, useSetting } from "../settingsStore";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { useTasks } from "../tasks";
 import {
@@ -34,23 +35,15 @@ interface GpuDevice {
 /** Which graphics card a GPU engine runs on. Saved by id as "gpu_device_<kind>"; empty means the engine's default (the first one). */
 function GpuChoice({ kind }: { kind: "system" | "cuda" | "vulkan" }) {
   const [devices, setDevices] = useState<GpuDevice[] | null>(null);
-  const [choice, setChoice] = useState("");
   const [error, setError] = useState("");
   const key = `gpu_device_${kind}`;
+  const choice = useSetting<string>(key) ?? "";
 
   useEffect(() => {
     invoke<GpuDevice[]>("gpu_devices_command", { kind }).then(setDevices).catch((e) => setError(String(e)));
-    load("settings.json", { defaults: {}, autoSave: true }).then(async (store) => {
-      setChoice((await store.get<string>(key)) ?? "");
-    });
   }, [kind]);
 
-  async function choose(value: string) {
-    setChoice(value);
-    const store = await load("settings.json", { defaults: {}, autoSave: true });
-    await store.set(key, value);
-    await store.save();
-  }
+  const choose = (value: string) => setSetting(key, value);
 
   if (error) return <span className="field-hint" style={{ color: "var(--danger)" }}>Could not list graphics cards: {error}</span>;
   // Nothing to choose with one card (or none, when the engine falls back to CPU).
@@ -80,7 +73,7 @@ function GpuChoice({ kind }: { kind: "system" | "cuda" | "vulkan" }) {
 /** Downloads whisper.cpp engines and picks which one transcribes. Saved as "engine" in settings.json. */
 export function EngineSettings() {
   const engine = useEngineStatus();
-  const [choice, setChoice] = useState("auto");
+  const choice = useSetting<string>("engine") || "auto";
   const tasks = useTasks();
   const downloading = ENGINES.find((e) => tasks.some((t) => t.id === `engine:${e.kind}`))?.kind ?? null;
   const downloadErrors = useDownloadErrors();
@@ -88,21 +81,17 @@ export function EngineSettings() {
 
   function refresh() {
     refreshEngineStatus().catch((e) => setError(String(e)));
+    // The main window shows which engine will run too.
+    emit("installed-changed", { what: "engines" }).catch(() => {});
   }
 
   useEffect(() => {
     // Engines can also change outside this screen (the CPU engine downloads on first transcribe).
-    refresh();
-    load("settings.json", { defaults: {}, autoSave: true }).then(async (store) => {
-      setChoice((await store.get<string>("engine")) || "auto");
-    });
+    refreshEngineStatus().catch((e) => setError(String(e)));
   }, []);
 
   async function choose(value: string) {
-    setChoice(value);
-    const store = await load("settings.json", { defaults: {}, autoSave: true });
-    await store.set("engine", value);
-    await store.save();
+    await setSetting("engine", value);
     refresh();
   }
 

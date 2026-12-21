@@ -221,6 +221,12 @@ export class FakeBackend {
     }
   }
 
+  /** A setting changed in the other window: saved, and the store's change event sent. */
+  setFromOtherWindow(key: string, value: unknown) {
+    this.settings[key] = clone(value);
+    this.emit("store://change", { resourceId: 1, key, value: clone(value), exists: true });
+  }
+
   listenerCount(event: string) {
     return [...this.listeners.values()].filter((l) => l.event === event).length;
   }
@@ -289,6 +295,7 @@ export class FakeBackend {
         this.listeners.delete(args.eventId);
         return null;
       case "plugin:event|emit":
+      case "plugin:event|emit_to":
         this.emit(args.event, args.payload);
         return null;
 
@@ -416,6 +423,7 @@ export class FakeBackend {
       }
       case "set":
         this.settings[args.key] = clone(args.value);
+        this.emit("store://change", { resourceId: 1, key: args.key, value: clone(args.value), exists: true });
         return null;
       case "has":
         return Object.prototype.hasOwnProperty.call(this.settings, args.key);

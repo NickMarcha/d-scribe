@@ -9,8 +9,7 @@ import { createStore } from "../store";
  */
 export type TabRef =
   | { kind: "recording"; path: string } // path of recording.json
-  | { kind: "live" } // the recording in progress
-  | { kind: "settings" }; // until Settings gets its own window (phase 4)
+  | { kind: "live" } // the recording in progress;
 
 export type Model = WorkspaceModel<TabRef>;
 type Handle = WorkspaceImperativeHandle<TabRef>;
@@ -117,7 +116,7 @@ export function modelChanged(model: Model) {
 // ---- commands ----------------------------------------------------------------------------------
 
 function title(ref: TabRef) {
-  return ref.kind === "live" ? "Recording" : ref.kind === "settings" ? "Settings" : ref.path;
+  return ref.kind === "live" ? "Recording" : ref.path;
 }
 
 /**

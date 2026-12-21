@@ -90,3 +90,8 @@
   border-color: var(--danger);
   background: var(--danger-soft);
 }
+
+.collapsible-chevron {
+  font-size: 0.8em;
+  color: var(--text-muted);
+}

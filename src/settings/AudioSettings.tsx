@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { load } from "@tauri-apps/plugin-store";
+import { setSetting, useSetting } from "../settingsStore";
 
 interface AudioDevice {
   id: string;
@@ -19,8 +19,8 @@ type TestState = { running: boolean; level: number | null; error: string };
 /** Picks the microphone and the source for the other participants. Saves on change. */
 export function AudioSettings() {
   const [devices, setDevices] = useState<AudioDevices | null>(null);
-  const [micId, setMicId] = useState("");
-  const [othersId, setOthersId] = useState("");
+  const micId = useSetting<string>("mic_device_id") ?? "";
+  const othersId = useSetting<string>("others_device_id") ?? "";
   const [error, setError] = useState("");
 
   async function refresh() {
@@ -33,17 +33,7 @@ export function AudioSettings() {
 
   useEffect(() => {
     refresh();
-    load("settings.json", { defaults: {}, autoSave: true }).then(async (store) => {
-      setMicId((await store.get<string>("mic_device_id")) ?? "");
-      setOthersId((await store.get<string>("others_device_id")) ?? "");
-    });
   }, []);
-
-  async function persist(key: string, value: string) {
-    const store = await load("settings.json", { defaults: {}, autoSave: true });
-    await store.set(key, value);
-    await store.save();
-  }
 
   if (!devices) return error ? <p className="field-hint">{error}</p> : null;
   const missing = (id: string, list: AudioDevice[]) => id !== "" && !list.some((d) => d.id === id);
@@ -57,8 +47,7 @@ export function AudioSettings() {
             id="mic-device"
             value={micId}
             onChange={(e) => {
-              setMicId(e.target.value);
-              persist("mic_device_id", e.target.value);
+              setSetting("mic_device_id", e.target.value);
             }}
           >
             <option value="">System default ({devices.default_input ?? "none"})</option>
@@ -82,8 +71,7 @@ export function AudioSettings() {
             id="others-device"
             value={othersId}
             onChange={(e) => {
-              setOthersId(e.target.value);
-              persist("others_device_id", e.target.value);
+              setSetting("others_device_id", e.target.value);
             }}
           >
             <option value="">Discord app (recommended)</option>

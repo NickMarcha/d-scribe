@@ -262,7 +262,7 @@ describe("settings don't overwrite choices", () => {
     const user = await renderApp();
 
     await goToTab(user, "Settings");
-    await screen.findByRole("heading", { name: "Settings" });
+    await screen.findByRole("heading", { name: "Recording" });
     await settle(300);
     await act(async () => backend.resolveAll("list_installed_model_names_command", ["medium.en"]));
     backend.controlled.delete("list_installed_model_names_command");

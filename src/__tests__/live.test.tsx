@@ -102,6 +102,7 @@ describe("transcribe while recording", () => {
     await user.click(screen.getByRole("button", { name: "Start recording" }));
     expect(await screen.findByText(/Not connected to Discord/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Open Settings" }));
-    expect(await screen.findByRole("tab", { name: "Settings", selected: true })).toBeInTheDocument();
+    // The settings window opens at its Discord page.
+    await waitFor(() => expect(backend.callsTo("open_settings_window").map((c) => c.args)).toEqual([{ section: "discord" }]));
   });
 });

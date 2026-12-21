@@ -151,6 +151,12 @@ fn exit_app(app: tauri::AppHandle) {
     app.exit(0);
 }
 
+/// Shows the settings window at `section`, making it if it isn't open.
+#[tauri::command]
+fn open_settings_window(app: tauri::AppHandle, section: Option<String>) -> Result<(), String> {
+    tray::open_settings_window(&app, section).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn start_recording(
     app: tauri::AppHandle,
@@ -960,6 +966,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             exit_app,
+            open_settings_window,
             run_ai_command,
             get_app_data_dir,
             get_log_file_path,

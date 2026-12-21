@@ -930,6 +930,8 @@ Different from the plan above, on purpose:
 - Hidden tabs stay mounted (`keep-mounted`, with `lazyTabContent`), so scroll position, Read or Edit and the search box survive a tab switch without saving view state. Scroll positions are not saved across a restart.
 - The empty pane has the sentence but no Start button: Start lives in the sidebar card, and two would be confusing.
 - The sidebar card's button is "Stop"; the live tab's is "Stop recording".
+- No system title bar: the top bar moves the window and has minimize, maximize and close (close hides to the tray). Dropdowns draw their own arrow, since WebKitGTK draws GTK-themed selects.
+- The reader: one left-aligned column, the speaker's name above a run of turns and each turn's time to its left (Each turn), or the time beside the name (Grouped). The gutter beside the column read as too much empty space.
 - Not yet: Ctrl+F, Ctrl+Shift+F, Ctrl+Alt+Left and Right, the Speakers section (phase 5), People in the sidebar (phase 5).
 
 - Window: 1280 x 800, minimum size, window-state plugin, remove the 960 px cap.
@@ -943,6 +945,14 @@ Different from the plan above, on purpose:
 - This is the largest phase. It can merge in two steps behind no flag: first the shell with one pane and no tab strip, then tabs and splits. The store has panes from the first step, so the second adds rendering, not a new model.
 
 ### 4. Settings window
+
+Built so far: `open_settings_window(section)` in `tray.rs` makes or focuses the `settings` window (900 x 720, no system title bar, like the main window), with a Settings item in the tray menu. `main.tsx` renders `SettingsApp` or `App` by window label. Pages on the left instead of collapsible sections: Recording, Audio, Discord, Models, Languages, AI, About, one file each in `src/settings/`. `?section=` and `settings-navigate` pick the page; Open Settings on a notice goes to the page that fixes it (`sectionForBlocker`). Every field reads and writes its own key; `settingsStore.ts` listens to the store's change event and skips the events for its own writes. The Settings tab is gone.
+
+Different from the plan above, on purpose:
+
+- No backend task list. Downloads run in the main window, which is always there (hidden in the tray): the settings window sends `run-download`, the main window sends its tasks and download errors as `jobs-state` and the result as `download-finished`, and `installed-changed` makes both windows read the lists again. A download keeps going when Settings closes, and the main window's task bar shows it. `tasks.rs` and joinable download commands aren't needed.
+- Pages rather than collapsible sections: the window has room for a list of pages, and "go fix it" can show one page instead of opening a section in a long column.
+- Tests render the settings window next to the app (`openSettingsWindow` in `ui.tsx`), or alone with `mockWindows("settings")` to test what goes between the windows (`settingsWindow.test.tsx`).
 
 - `open_settings_window`, the `settings` window, capabilities, `main.tsx` choosing the root.
 - `SettingsApp`, sections split into files, `settings-navigate`, fix buttons pointing at sections.

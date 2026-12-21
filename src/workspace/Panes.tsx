@@ -2,8 +2,6 @@ import { useCallback, useEffect, type HTMLAttributes } from "react";
 import { Workspace, Separator, useWorkspaceRef, type TabNode } from "react-resizable-panels";
 import { RecordingTab, recordingTitle } from "../components/RecordingTab";
 import { LiveRecordingTab } from "../components/LiveRecordingTab";
-import { SettingsTab } from "../components/SettingsTab";
-import type { Updater } from "../components/UpdateNotice";
 import { useDoc } from "../recordings/docs";
 import { useRecordings } from "../recordings/list";
 import { placeLabel } from "../components/RecordingsOverview";
@@ -14,7 +12,7 @@ import "./Panes.css";
  * The main area: tabs in split panes. The only file that imports the pane library, so it can be
  * swapped by changing this file and the model conversion in `store.ts`.
  */
-export function Panes({ updater }: { updater: Updater }) {
+export function Panes() {
   const ref = useWorkspaceRef<TabRef>();
   const layout = useWorkspace().layout;
 
@@ -28,10 +26,9 @@ export function Panes({ updater }: { updater: Updater }) {
     (tab: TabNode<TabRef>) => {
       const r = tab.data;
       if (r.kind === "live") return <LiveRecordingTab />;
-      if (r.kind === "settings") return <SettingsTab updater={updater} />;
       return <RecordingTab path={r.path} />;
     },
-    [updater],
+    [],
   );
 
   const renderTab = useCallback(
@@ -94,13 +91,12 @@ function TabButton({ tab, tabProps }: { tab: TabNode<TabRef>; tabProps: HTMLAttr
   );
 }
 
-/** What a tab is called: the recording's title or place, "Recording", "Settings". */
+/** What a tab is called: the recording's title or place, or "Recording". */
 function useTabLabel(ref: TabRef) {
   const path = ref.kind === "recording" ? ref.path : null;
   const doc = useDoc(path);
   const meta = useRecordings().find((p) => p.path === path);
   if (ref.kind === "live") return "Recording";
-  if (ref.kind === "settings") return "Settings";
   if (doc) return recordingTitle(doc.state);
   if (meta) return meta.title || placeLabel(meta);
   return "Recording";

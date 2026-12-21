@@ -18,7 +18,6 @@ import {
   setNarrow,
   loadWorkspace,
   onTabClosed,
-  openTab,
   replaceLiveTab,
   saveWorkspace,
   useWorkspace,
@@ -26,7 +25,7 @@ import {
 import { isRecording, onStopped, stopRecording, useRecorderEvents } from "./recorder";
 import { closeDoc, flushAll, listenForBackendChanges, setSaveErrorHandler } from "./recordings/docs";
 import { refreshRecordings } from "./recordings/list";
-import { useSettingsRequests } from "./navigation";
+import { hostJobs, listenForInstalledChanges } from "./installed";
 import { setStatus, useStatus } from "./status";
 import * as player from "./player";
 import "./App.css";
@@ -51,16 +50,10 @@ function App() {
       const known = new Set(
         (await invoke<{ path: string }[]>("list_projects_with_meta_command").catch(() => [])).map((p) => p.path),
       );
-      await loadWorkspace((ref) => (ref.kind === "recording" ? known.has(ref.path) : ref.kind === "settings"));
+      await loadWorkspace((ref) => ref.kind === "recording" && known.has(ref.path));
       setReady(true);
     })();
   }, []);
-
-  // "Open Settings" from a notice somewhere.
-  const settingsRequests = useSettingsRequests();
-  useEffect(() => {
-    if (settingsRequests > 0) openTab({ kind: "settings" });
-  }, [settingsRequests]);
 
   const showSidebar = ws.sidebarOpen && !ws.narrow;
   const showDetails = ws.panelOpen && !ws.narrow && hasDetails();
@@ -83,7 +76,7 @@ function App() {
           </>
         )}
         <Panel id="main" minSize="320px" className="shell-main">
-          {ready && ws.layout && <Panes updater={updater} />}
+          {ready && ws.layout && <Panes />}
         </Panel>
         {showDetails && (
           <>
@@ -174,10 +167,16 @@ function useAppEvents() {
       closeDoc(ref.path).catch((e) => setStatus(`Auto-save failed: ${e}`));
     });
 
+    // Downloads asked for in the settings window run here, and both windows hear when they end.
+    const offJobs = hostJobs();
+    const offInstalled = listenForInstalledChanges();
+
     return () => {
       unlisten.forEach((u) => u.then((fn) => fn()));
       offStopped();
       offClosed();
+      offJobs();
+      offInstalled();
     };
   }, []);
 }

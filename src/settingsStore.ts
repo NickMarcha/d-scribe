@@ -2,14 +2,36 @@ import { useEffect, useState } from "react";
 import { load, type Store } from "@tauri-apps/plugin-store";
 
 /**
- * settings.json, shared by every screen. Write with `setSetting` so screens that read a key
- * with `useSetting` see the change right away (Session stays mounted while Settings edits).
+ * settings.json, shared by every screen and both windows. Write with `setSetting`: screens in
+ * this window that read the key with `useSetting` see the change right away, and the store's
+ * change event brings it to the other window. Write one key per change, never a batch of keys
+ * read earlier, or a value the other window just changed gets written back over.
  */
 let store: Promise<Store> | null = null;
 const subscribers = new Map<string, Set<(value: unknown) => void>>();
+/**
+ * Change events still to come back for this window's own writes, by key. They are skipped: the
+ * value was passed on when it was set, and an older one arriving after newer typing would undo it.
+ */
+const ownWrites = new Map<string, number>();
+
+function notify(key: string, value: unknown) {
+  subscribers.get(key)?.forEach((fn) => fn(value));
+}
 
 export function settingsStore(): Promise<Store> {
-  return (store ??= load("settings.json", { defaults: {}, autoSave: true }));
+  return (store ??= load("settings.json", { defaults: {}, autoSave: true }).then(async (s) => {
+    // Every set, from either window, arrives here; this window's own sets were already passed on.
+    await s.onChange((key, value) => {
+      const own = ownWrites.get(key) ?? 0;
+      if (own > 0) {
+        ownWrites.set(key, own - 1);
+        return;
+      }
+      notify(key, value);
+    });
+    return s;
+  }));
 }
 
 export async function getSetting<T>(key: string): Promise<T | undefined> {
@@ -18,10 +40,16 @@ export async function getSetting<T>(key: string): Promise<T | undefined> {
 
 /** Saves a setting and passes the new value to every `useSetting(key)`. */
 export async function setSetting(key: string, value: unknown) {
+  notify(key, value);
   const s = await settingsStore();
-  await s.set(key, value);
+  ownWrites.set(key, (ownWrites.get(key) ?? 0) + 1);
+  try {
+    await s.set(key, value);
+  } catch (e) {
+    ownWrites.set(key, (ownWrites.get(key) ?? 1) - 1);
+    throw e;
+  }
   await s.save();
-  subscribers.get(key)?.forEach((fn) => fn(value));
 }
 
 /** The current value of a setting, kept up to date. Undefined until loaded or when unset. */

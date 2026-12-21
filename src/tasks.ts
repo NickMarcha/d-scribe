@@ -80,7 +80,20 @@ export function bytesProgress(payload: { bytesDownloaded: number; totalBytes: nu
   return { done: payload.bytesDownloaded, total: payload.totalBytes ?? null, unit: "bytes" as const };
 }
 
-function subscribe(fn: () => void) {
+/**
+ * The settings window shows the main window's tasks: the main window runs every job and sends
+ * its list (see `installed.ts`). This replaces the list in the settings window.
+ */
+export function mirrorTasks(list: Task[]) {
+  tasks = list;
+  emit();
+}
+
+export function currentTasks(): Task[] {
+  return tasks;
+}
+
+export function subscribe(fn: () => void) {
   subscribers.add(fn);
   return () => {
     subscribers.delete(fn);

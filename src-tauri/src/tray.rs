@@ -16,6 +16,28 @@ pub fn show_main_window(app: &AppHandle) {
     }
 }
 
+/// Shows the settings window, or makes it. `section` (e.g. "models") is the page to show: passed
+/// in the URL to a new window, or as a `settings-navigate` event to the open one.
+pub fn open_settings_window(app: &AppHandle, section: Option<String>) -> tauri::Result<()> {
+    if let Some(win) = app.get_webview_window("settings") {
+        win.show()?;
+        win.unminimize()?;
+        win.set_focus()?;
+        if let Some(section) = section {
+            win.emit_to("settings", "settings-navigate", section)?;
+        }
+        return Ok(());
+    }
+    let query = section.map(|s| format!("?section={s}")).unwrap_or_default();
+    tauri::WebviewWindowBuilder::new(app, "settings", tauri::WebviewUrl::App(format!("index.html{query}").into()))
+        .title("d-scribe settings")
+        .inner_size(900.0, 720.0)
+        .min_inner_size(560.0, 420.0)
+        .decorations(false)
+        .build()?;
+    Ok(())
+}
+
 fn build_menu(app: &AppHandle, recording: bool) -> tauri::Result<Menu<tauri::Wry>> {
     let status = MenuItem::with_id(
         app,
@@ -25,8 +47,9 @@ fn build_menu(app: &AppHandle, recording: bool) -> tauri::Result<Menu<tauri::Wry
         None::<&str>,
     )?;
     let open = MenuItem::with_id(app, "open", "Open d-scribe", true, None::<&str>)?;
+    let settings = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    Menu::with_items(app, &[&status, &PredefinedMenuItem::separator(app)?, &open, &quit])
+    Menu::with_items(app, &[&status, &PredefinedMenuItem::separator(app)?, &open, &settings, &quit])
 }
 
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
@@ -36,6 +59,11 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => show_main_window(app),
+            "settings" => {
+                if let Err(e) = open_settings_window(app, None) {
+                    log::error!("Could not open the settings window: {e}");
+                }
+            }
             "quit" => {
                 if crate::is_recording() {
                     // Let the window stop and save the recording first; it calls exit_app.

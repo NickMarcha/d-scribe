@@ -27,20 +27,38 @@ export async function settle(ms = 1200) {
 }
 
 /**
- * "Settings": opens or focuses the Settings tab. "Recording": the tab of the recording in
- * progress. "Recordings": back to the open recording (the first recording tab).
+ * The settings window, rendered next to the app the first time Settings is opened (the backend
+ * would open a second window). Null while it isn't open.
+ */
+export function settingsWindow(): HTMLElement | null {
+  return document.querySelector<HTMLElement>(".settings-window");
+}
+
+/** Opens the settings window with the Settings button, as the backend would. */
+export async function openSettingsWindow(user: User) {
+  await user.click(screen.getByRole("button", { name: "Settings" }));
+  if (!settingsWindow()) {
+    const { SettingsApp } = await import("../settings/SettingsApp");
+    render(<SettingsApp />);
+  }
+  await waitFor(() => expect(settingsWindow()).not.toBeNull());
+  return within(settingsWindow()!);
+}
+
+/**
+ * "Settings": opens the settings window (it stays open beside the app). "Recording": the tab of
+ * the recording in progress. "Recordings": back to the open recording (the first recording tab).
  */
 export async function goToTab(user: User, tab: "Recordings" | "Recording" | "Settings") {
   if (tab === "Settings") {
-    const open = screen.queryByRole("tab", { name: "Settings" });
-    await user.click(open ?? screen.getByRole("button", { name: "Settings" }));
+    await openSettingsWindow(user);
     return;
   }
   if (tab === "Recording") {
     await user.click(screen.getByRole("tab", { name: "Recording" }));
     return;
   }
-  const recordingTab = screen.queryAllByRole("tab").find((t) => !["Settings", "Recording"].includes(t.getAttribute("aria-label") ?? ""));
+  const recordingTab = screen.queryAllByRole("tab").find((t) => t.getAttribute("aria-label") !== "Recording");
   if (recordingTab) await user.click(recordingTab);
 }
 
@@ -70,21 +88,20 @@ export async function showTranscriptTab(user: User, tab: "Read" | "Edit" | "Stat
   await user.click(screen.getByRole("button", { name: tab }));
 }
 
-/**
- * Expands a Settings section if it isn't open. `probe` is text only visible when it is open.
- */
-export async function openSettingsSection(user: User, title: string, probe: string | RegExp) {
-  if (screen.queryByText(probe)) return;
-  await user.click(await screen.findByRole("button", { name: new RegExp(title) }));
-  await screen.findByText(probe);
+/** Shows a page of the settings window (opening it first). `probe` is text only on that page. */
+export async function openSettingsSection(user: User, page: string, probe: string | RegExp) {
+  const win = settingsWindow() ? within(settingsWindow()!) : await openSettingsWindow(user);
+  if (win.queryByText(probe)) return;
+  await user.click(win.getByRole("button", { name: page }));
+  await win.findByText(probe);
 }
 
 export async function openManageModels(user: User) {
-  await openSettingsSection(user, "Manage models", "Remote sources");
+  await openSettingsSection(user, "Models", "Remote sources");
 }
 
 export async function openSelectedModels(user: User) {
-  await openSettingsSection(user, "Selected models", /Pick a model for each language/);
+  await openSettingsSection(user, "Languages", /Pick a model for each language/);
 }
 
 /**

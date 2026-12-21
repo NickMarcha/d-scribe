@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Blocker } from "../blockers";
 import { downloadModel } from "../installed";
-import { openSettings } from "../navigation";
+import { openSettings, sectionForBlocker } from "../navigation";
 
 /**
  * Says why a control can't do its job, with one button that goes to the fix. Shown under the
@@ -37,7 +37,7 @@ export function Blocked({ blocker, onClose }: { blocker: Blocker; onClose: () =>
           <button
             type="button"
             onClick={() => {
-              openSettings();
+              openSettings(sectionForBlocker(blocker.code));
               onClose();
             }}
           >

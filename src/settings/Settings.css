@@ -1,55 +1,82 @@
-.settings {
-  max-width: 680px;
-  padding-bottom: 48px;
+/* The settings window: title bar, pages on the left, the page, a status line. */
+.settings-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
 }
 
-.settings-autosave-note {
-  margin-bottom: 16px;
-}
-
-/* Sections are separated by lines, not boxed. */
-.settings-sections {
+.settings-nav {
+  flex: none;
+  width: 180px;
   display: flex;
   flex-direction: column;
-  border-top: 1px solid var(--border);
-}
-
-.settings-section.collapsible {
-  border-bottom: 1px solid var(--border);
-}
-
-.collapsible-header {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  gap: 2px;
   padding: 12px 8px;
-  background: transparent;
-  border: none;
-  border-radius: 0;
-  font-weight: 600;
-  text-align: left;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
 }
 
-.collapsible-header:hover:not(:disabled) {
+.settings-nav button {
+  text-align: left;
+  background: transparent;
+  border-color: transparent;
+  font-weight: 400;
+}
+
+.settings-nav button:hover:not(:disabled) {
   background: var(--surface-hover);
   border-color: transparent;
 }
 
-.collapsible-summary {
-  margin-left: auto;
-  font-size: 13px;
-  font-weight: 400;
-  color: var(--text-muted);
+.settings-nav button.active,
+.settings-nav button.active:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: transparent;
+  color: var(--accent-text);
+  font-weight: 500;
 }
 
-.collapsible-chevron {
-  font-size: 0.8em;
-  color: var(--text-muted);
+.settings-page {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
 }
 
-.collapsible-content {
-  padding: 4px 8px 24px 28px;
+.settings-page-inner {
+  max-width: 720px;
+  padding: 20px 32px 48px;
+}
+
+.settings-page-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.settings-page-head h2 {
+  margin: 0;
+}
+
+.settings-footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 16px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+
+.settings-footer .status-line {
+  max-width: none;
+  padding-left: 0;
+  border-left: none;
+}
+
+.about p {
+  margin: 0 0 8px;
 }
 
 .settings-subsection {
@@ -296,7 +323,7 @@
   margin-bottom: 16px;
 }
 
-.collapsible-content > .settings-subsection:first-child {
+.settings-page-inner > .settings-subsection:first-child {
   margin-top: 0;
 }
 

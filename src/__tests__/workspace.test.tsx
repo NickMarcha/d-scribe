@@ -97,7 +97,7 @@ describe("top bar switches", () => {
     await waitFor(() => expect(backend.settings.transcribe_while_recording).toBe(true));
 
     await user.click(screen.getByRole("button", { name: "Settings" }));
-    await openSettingsSection(user, "▶ Recording", "Record automatically");
+    await openSettingsSection(user, "Recording", "Record automatically");
     expect(await screen.findByRole("checkbox", { name: "Transcribe while recording" })).toBeChecked();
   });
 

@@ -531,20 +531,6 @@ button.active:hover:not(:disabled) {
   color: var(--text-muted);
 }
 
-.settings-tab {
-  padding: 24px;
-}
-
-.settings-tab > * {
-  max-width: 960px;
-}
-
-.paths-hint {
-  margin-top: 24px;
-  font-size: 13px;
-  color: var(--text-muted);
-}
-
 /* Update notice */
 
 .update-notice {

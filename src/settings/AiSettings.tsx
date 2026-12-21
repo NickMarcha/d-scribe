@@ -1,45 +1,22 @@
-import { useEffect, useState } from "react";
-import { useDebouncedSave } from "../useDebouncedSave";
-import { DEFAULT_AI_COMMAND, DEFAULT_AI_PROMPTS, loadAiConfig, saveAiConfig, type AiPrompt } from "./aiConfig";
+import { setSetting, useSetting } from "../settingsStore";
+import { DEFAULT_AI_COMMAND, DEFAULT_AI_PROMPTS, type AiPrompt } from "../components/aiConfig";
 
-/** Settings section for the AI command and prompts. Saves on change. */
+/** The AI command and prompts. Each change is saved as it's made. */
 export function AiSettings() {
-  const [expanded, setExpanded] = useState(false);
-  const [command, setCommand] = useState(DEFAULT_AI_COMMAND);
-  const [prompts, setPrompts] = useState<AiPrompt[]>(DEFAULT_AI_PROMPTS);
-  const [loaded, setLoaded] = useState(false);
-
-  useEffect(() => {
-    loadAiConfig()
-      .then((c) => {
-        setCommand(c.command);
-        setPrompts(c.prompts);
-      })
-      .catch((e) => console.error("Failed to load AI settings:", e))
-      .finally(() => setLoaded(true));
-  }, []);
-
-  useDebouncedSave(
-    () => saveAiConfig(command, prompts).catch((e) => console.error("Failed to save AI settings:", e)),
-    [command, prompts],
-    loaded,
-  );
+  const command = useSetting<string>("ai_command") ?? DEFAULT_AI_COMMAND;
+  const prompts = useSetting<AiPrompt[]>("ai_prompts") ?? DEFAULT_AI_PROMPTS;
+  const setCommand = (value: string) => setSetting("ai_command", value);
+  const setPrompts = (fn: (list: AiPrompt[]) => AiPrompt[]) => setSetting("ai_prompts", fn(prompts));
 
   function updatePrompt(id: string, changes: Partial<AiPrompt>) {
     setPrompts((list) => list.map((p) => (p.id === id ? { ...p, ...changes } : p)));
   }
 
   return (
-    <section className="settings-section collapsible">
-      <button type="button" className="collapsible-header" onClick={() => setExpanded(!expanded)}>
-        <span className="collapsible-chevron">{expanded ? "▼" : "▶"}</span>
-        <span>AI</span>
-      </button>
-      {expanded && (
-        <div className="collapsible-content">
+    <>
           <p className="settings-hint">
             d-scribe runs a command-line AI tool you already have. It sends the prompt and transcript on stdin and
-            shows what the tool prints. Changes here save automatically.
+            shows what the tool prints.
           </p>
           <div className="form-group">
             <label htmlFor="ai-command">Command</label>
@@ -97,12 +74,10 @@ export function AiSettings() {
             >
               Add prompt
             </button>
-            <button type="button" className="restore-defaults-btn" onClick={() => setPrompts(DEFAULT_AI_PROMPTS)}>
+            <button type="button" className="restore-defaults-btn" onClick={() => setPrompts(() => DEFAULT_AI_PROMPTS)}>
               Restore defaults
             </button>
           </div>
-        </div>
-      )}
-    </section>
+    </>
   );
 }

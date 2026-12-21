@@ -3,7 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { UpdateNotice, type Updater } from "./UpdateNotice";
 import { setAutoRecord, setAutoTranscribe, useAutoRecord, useAutoTranscribe } from "../automation";
-import { openTab, toggleSidebar, togglePanel, useWorkspace } from "../workspace/store";
+import { toggleSidebar, togglePanel, useWorkspace } from "../workspace/store";
+import { openSettings } from "../navigation";
 
 type DiscordState = "InVoice" | "Idle" | "Disconnected";
 type ChannelInfo = { guild_name?: string; channel_name?: string; self_username?: string };
@@ -45,7 +46,7 @@ export function TopBar({ updater }: { updater: Updater }) {
         </label>
         <UpdateNotice updater={updater} />
         <DiscordStatus />
-        <button type="button" onClick={() => openTab({ kind: "settings" })} title="Settings (Ctrl+,)">
+        <button type="button" onClick={() => openSettings()} title="Settings (Ctrl+,)">
           Settings
         </button>
         <button
@@ -63,8 +64,11 @@ export function TopBar({ updater }: { updater: Updater }) {
   );
 }
 
-/** Minimize, maximize and close. Close hides the window to the tray, like the system button did. */
-function WindowButtons() {
+/**
+ * Minimize, maximize and close, for a window without the system title bar. Close on the main
+ * window hides it to the tray; on the settings window it closes it.
+ */
+export function WindowButtons({ maximize = true, closeTitle = "Close to the tray" }: { maximize?: boolean; closeTitle?: string }) {
   return (
     <div className="window-buttons">
       <button type="button" aria-label="Minimize" title="Minimize" onClick={() => getCurrentWindow().minimize()}>
@@ -72,12 +76,14 @@ function WindowButtons() {
           <path d="M1 5.5h8" stroke="currentColor" strokeWidth="1.2" />
         </svg>
       </button>
-      <button type="button" aria-label="Maximize" title="Maximize" onClick={() => getCurrentWindow().toggleMaximize()}>
-        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-          <rect x="1.5" y="1.5" width="7" height="7" fill="none" stroke="currentColor" strokeWidth="1.2" />
-        </svg>
-      </button>
-      <button type="button" className="window-close" aria-label="Close" title="Close to the tray" onClick={() => getCurrentWindow().close()}>
+      {maximize && (
+        <button type="button" aria-label="Maximize" title="Maximize" onClick={() => getCurrentWindow().toggleMaximize()}>
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+            <rect x="1.5" y="1.5" width="7" height="7" fill="none" stroke="currentColor" strokeWidth="1.2" />
+          </svg>
+        </button>
+      )}
+      <button type="button" className="window-close" aria-label="Close" title={closeTitle} onClick={() => getCurrentWindow().close()}>
         <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
           <path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" strokeWidth="1.2" />
         </svg>
