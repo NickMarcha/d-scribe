@@ -17,16 +17,45 @@
   padding: 6px 10px;
 }
 
+/* The filters panel hangs under the whole search row, so it is as wide as the sidebar and
+   never runs past its left edge. */
+.recordings-search {
+  position: relative;
+}
+
+.recordings-search .menu {
+  position: static;
+}
+
+.recordings-search .menu-panel {
+  left: 0;
+  right: 0;
+  min-width: 0;
+}
+
 .recordings-filters {
-  display: flex;
-  flex-direction: column;
-  width: 260px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 12px;
+  padding: 4px 8px;
+  font-size: 13px;
+}
+
+/* Each label's text and control sit in the two columns. */
+.recordings-filters .menu-field {
+  display: contents;
 }
 
 .recordings-filters select {
-  flex: 1;
   min-width: 0;
-  max-width: 170px;
+  width: 100%;
+  margin: 3px 0;
+}
+
+.recordings-filters input[type="checkbox"] {
+  justify-self: start;
+  margin: 8px 0;
 }
 
 .recordings-filtering {

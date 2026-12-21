@@ -189,7 +189,9 @@ button.primary:hover:not(:disabled) {
 }
 
 :is(.app-toolbar, .session-head, .transcript-toolbar, .bottom-bar, .sidebar-section-head, .recordings-search)
-  button.active:not(.primary, .transcript-tabs *, .menu-panel *) {
+  button.active:not(.primary, .transcript-tabs *, .menu-panel *),
+:is(.app-toolbar, .session-head, .transcript-toolbar, .bottom-bar, .sidebar-section-head, .recordings-search)
+  button.active:not(.primary, .transcript-tabs *, .menu-panel *):hover:not(:disabled) {
   background-color: var(--accent-soft);
   border-color: transparent;
   color: var(--accent-text);
