@@ -177,7 +177,7 @@ pub struct Started {
     pub transcribe_error: Option<String>,
 }
 
-fn rules(app: &tauri::AppHandle, key: &str) -> Rules {
+pub fn rules(app: &tauri::AppHandle, key: &str) -> Rules {
     serde_json::from_value(crate::setting_json(app, key)).unwrap_or_default()
 }
 
@@ -202,21 +202,9 @@ pub fn spawn(app: tauri::AppHandle) {
                 Action::Start => {
                     let (Some(info), Some(call)) = (info, call) else { continue };
                     match crate::begin_recording(app.clone(), "auto") {
-                        Ok(()) => {
+                        Ok(transcribe_error) => {
                             log::info!("[auto-record] Started in {}", info.channel_name.as_deref().unwrap_or("a call"));
                             auto.started(&call.channel_id);
-                            // Transcription starts with it when its switch is on and the call is on its list.
-                            let transcribe = crate::setting_json(&app, "transcribe_while_recording").as_bool().unwrap_or(false)
-                                && rule_matches(&rules(&app, "auto_transcribe_rules"), &call);
-                            let transcribe_error = if transcribe {
-                                let (model, language) = crate::live_model_choice(&app);
-                                crate::live::set(&app, true, &model, language).err()
-                            } else {
-                                None
-                            };
-                            if let Some(e) = &transcribe_error {
-                                log::warn!("[auto-record] Not transcribing while recording: {e}");
-                            }
                             let _ = app.emit("recording-started", Started { channel_name: info.channel_name, transcribe_error });
                         }
                         Err(e) => log::warn!("[auto-record] Could not start: {e}"),

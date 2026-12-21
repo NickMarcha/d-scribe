@@ -186,3 +186,9 @@ div.reader-speaker {
 .speakers-panel .people-row-meta {
   flex: none;
 }
+
+.person-rules {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

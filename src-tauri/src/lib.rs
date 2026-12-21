@@ -162,20 +162,24 @@ fn open_settings_window(app: tauri::AppHandle, section: Option<String>) -> Resul
     tray::open_settings_window(&app, section).map_err(|e| e.to_string())
 }
 
-/// Starts recording the call you're in (the Start button).
+/// Starts recording the call you're in (the Start button). Returns why transcription didn't
+/// start with it, if it should have.
 #[tauri::command]
-fn start_recording(app: tauri::AppHandle) -> Result<(), String> {
+fn start_recording(app: tauri::AppHandle) -> Result<Option<String>, String> {
     begin_recording(app, "you")
 }
 
-/// Starts recording the call you're in, with the recording settings from settings.json.
-/// `started_by` is "you" or "auto".
-fn begin_recording(app: tauri::AppHandle, started_by: &'static str) -> Result<(), String> {
+/// Starts recording the call you're in, with the recording settings from settings.json, and
+/// switches transcription on when `transcribe_while_recording` is on and the call passes
+/// `auto_transcribe_rules`. `started_by` is "you" or "auto". Ok holds why transcription didn't
+/// start, if it should have; the recording runs either way.
+fn begin_recording(app: tauri::AppHandle, started_by: &'static str) -> Result<Option<String>, String> {
     if is_recording() {
         return Err("Already recording.".into());
     }
     let channel_info =
         get_channel_info().ok_or("Not connected to Discord. Connect in Settings first.")?;
+    let call = auto_record::Call::from_info(&channel_info);
     let user_labels: std::collections::HashMap<String, String> = channel_info.user_labels.clone();
     people::seen(&app, &channel_info.participants, channel_info.guild_id.as_deref(), channel_info.self_user_id.as_deref());
     images::fetch_avatars(&app, &channel_info.participants);
@@ -245,8 +249,19 @@ fn begin_recording(app: tauri::AppHandle, started_by: &'static str) -> Result<()
         output_path.to_string_lossy().into_owned(),
         mic_path.to_string_lossy().into_owned(),
     ));
-    spawn_segment_tick(app);
-    Ok(())
+    spawn_segment_tick(app.clone());
+
+    let transcribe = setting_json(&app, "transcribe_while_recording").as_bool().unwrap_or(false)
+        && auto_record::rule_matches(&auto_record::rules(&app, "auto_transcribe_rules"), &call);
+    if !transcribe {
+        return Ok(None);
+    }
+    let (model, language) = live_model_choice(&app);
+    let error = live::set(&app, true, &model, language).err();
+    if let Some(e) = &error {
+        log::warn!("[recording] Not transcribing while recording: {e}");
+    }
+    Ok(error)
 }
 
 /// While recording: finishes a lone speaker's turn once the merge buffer has passed, and tells
@@ -303,6 +318,7 @@ struct InProgress {
     elapsed_ms: u64,
     segments: Vec<SessionSegment>,
     live: live::LiveState,
+    place: Option<session::Place>,
 }
 
 #[tauri::command]
@@ -315,6 +331,7 @@ fn recording_in_progress() -> Option<InProgress> {
         elapsed_ms: session::elapsed_ms()?,
         segments: finished_segments(),
         live: live::state(),
+        place: session::place(),
     })
 }
 

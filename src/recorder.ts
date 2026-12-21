@@ -33,10 +33,22 @@ export interface RecorderState {
   slot: LanguageSlot | null;
   /** When it started (Date.now()), for the time shown in the sidebar. */
   startedAt: number;
+  /** Where it is, for putting the place on a rules list. */
+  place: Place | null;
+}
+
+/** The backend's `session::Place`. */
+export interface Place {
+  channelId: string | null;
+  channelName: string | null;
+  guildId: string | null;
+  guildName: string | null;
+  /** In a 1:1 call, the other person's id. */
+  otherPerson: string | null;
 }
 
 const OFF: LiveState = { on: false, starting: false, waiting: 0, behindMs: 0, error: null };
-const IDLE: RecorderState = { recording: false, startedBy: null, segments: [], texts: {}, live: OFF, slot: null, startedAt: 0 };
+const IDLE: RecorderState = { recording: false, startedBy: null, segments: [], texts: {}, live: OFF, slot: null, startedAt: 0, place: null };
 
 const recorder = createStore<RecorderState>(IDLE);
 export const useRecorder = recorder.use;
@@ -64,22 +76,19 @@ export function onStopped(fn: (stopped: Stopped) => void) {
  * Starts recording. Returns null if it started, else why not. With "Transcribe while recording"
  * on in Settings, transcription starts with it (if it can run; the recording starts anyway).
  */
-export async function startRecording(opts: { slot: LanguageSlot | undefined; startedBy: "you" | "auto" }): Promise<Blocker | null> {
+export async function startRecording(): Promise<Blocker | null> {
   setStatus("Starting...");
+  let transcribeError: string | null;
   try {
-    // The backend reads the recording settings (devices, merge buffer, muted mic) itself.
-    await invoke("start_recording");
+    // The backend reads the recording settings itself and starts transcription when it should.
+    transcribeError = await invoke<string | null>("start_recording");
   } catch (e) {
     setStatus("");
     const message = String(e);
     return { code: message.startsWith("Not connected to Discord") ? "discord" : "start", message };
   }
-  recorder.set({ ...IDLE, recording: true, startedBy: opts.startedBy, slot: opts.slot ?? null, startedAt: Date.now() });
-  setStatus("");
-  if (opts.slot && (await getSetting<boolean>("transcribe_while_recording"))) {
-    const blocker = await setLive(true);
-    if (blocker) setStatus(`Not transcribing while recording: ${blocker.message}`);
-  }
+  await adoptRecording();
+  setStatus(transcribeError ? `Not transcribing while recording: ${transcribeError}` : "");
   return null;
 }
 
@@ -141,6 +150,7 @@ interface InProgress {
   elapsedMs: number;
   segments: SessionSegment[];
   live: LiveState;
+  place: Place | null;
 }
 
 /** The language picked in the top bar, read from settings (the same as `useLanguage`). */
@@ -163,6 +173,7 @@ async function adoptRecording(): Promise<boolean> {
     live: p.live,
     slot: await selectedSlot(),
     startedAt: Date.now() - p.elapsedMs,
+    place: p.place,
   });
   return true;
 }

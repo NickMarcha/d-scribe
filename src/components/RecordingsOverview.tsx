@@ -23,6 +23,7 @@ export interface ProjectMeta {
   /** Everyone in the call except you, by user id, with the name they show under. */
   people: Record<string, string>;
   guild_id: string | null;
+  channel_id: string | null;
   transcribed: boolean;
   size_bytes: number;
 }

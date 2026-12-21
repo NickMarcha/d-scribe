@@ -258,6 +258,7 @@ pub struct ProjectMeta {
     /// Everyone in the call or speaking in it except you, by user id, with the name they show under.
     pub people: HashMap<String, String>,
     pub guild_id: Option<String>,
+    pub channel_id: Option<String>,
     pub transcribed: bool,
     pub size_bytes: u64,
 }
@@ -318,6 +319,7 @@ pub fn list_projects_with_meta(app: &tauri::AppHandle) -> Result<Vec<ProjectMeta
             others,
             speaker_ids,
             guild_id: s.guild_id.clone(),
+            channel_id: s.channel_id.clone(),
             transcribed: s.transcript_texts.iter().any(|t| !t.trim().is_empty()),
             size_bytes: folder_size(dir),
             title: s.title,

@@ -6,6 +6,7 @@ import { setAutoRecord, setAutoTranscribe, useAutoRecord, useAutoTranscribe } fr
 import { setStatus } from "../status";
 import { setSetting, useSetting } from "../settingsStore";
 import { NumberSetting } from "./fields";
+import { RuleEditor } from "./RuleEditor";
 
 /** Segments, how long unsaved recordings are kept, the folder, and what happens on its own. */
 export function RecordingSettings() {
@@ -31,6 +32,7 @@ export function RecordingSettings() {
           Starts recording when you are in a voice channel or call with at least one other person. Stops when you
           leave or are alone for a minute. Needs Discord connected.
         </span>
+        <RuleEditor settingKey="auto_record_rules" label="Calls to record" />
       </div>
       <div className="form-group">
         <label className="switch">
@@ -41,6 +43,7 @@ export function RecordingSettings() {
           Turns on transcription when a recording starts, also an automatic one. You can turn it off or on during
           the call. It keeps the graphics card or processor busy for the whole call.
         </span>
+        <RuleEditor settingKey="auto_transcribe_rules" label="Calls to transcribe" />
       </div>
       <div className="form-group">
         <label className="switch">

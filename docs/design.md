@@ -973,6 +973,8 @@ Step 3, your mute: `discord_rpc` keeps `self_silenced()` (you are muted, deafene
 
 Step 3, auto-record in the backend: `auto_record.rs` as planned, ticking every second (the events keep the member list current, so a 1 s tick is enough without waiting on Discord). `rule_matches` is there too, and the loop reads `auto_record_rules` and `auto_transcribe_rules`. The window learns about automatic recordings from `recording-started` (channel name, and why transcription didn't start if it couldn't) and `recording-stopped` (the saved recording), and asks `recording_in_progress` on load. The 3 s poll in `recorder.ts` is gone.
 
+Step 3, rules: `rules.ts` holds the lists; Settings > Recording has an editor under each switch (mode, the list with Remove, and an Add picker of the servers, channels and people from your recordings and `people.json`). Shortcuts, worded for what they do ("Don't auto-record calls with Bob", "Auto-record calls in general"): two on a person's tab (their 1:1 calls), and the recording in progress's More menu for its channel and server, or the person in a 1:1 call (`recording_in_progress` carries the session's `place`). Two changes from the plan: the transcription list also applies to recordings you start yourself (the backend switches transcription on in `begin_recording` for both, so "don't transcribe calls with Sam" holds either way; the recording's own switch still overrides), and the menu next to each top bar switch isn't built yet.
+
 Different from the plan above, on purpose:
 - The server filter has no icons: a `select` can't show pictures.
 - The People list also shows people who are only in older recordings (from `ProjectMeta.people`), so it isn't empty until the next call.

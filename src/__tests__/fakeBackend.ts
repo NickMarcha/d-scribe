@@ -122,8 +122,10 @@ export class FakeBackend {
   nextRecording: SessionState | null = null;
   /** Turns `stop_recording` reports as not transcribed yet (live transcription was on). */
   nextUntranscribed: { start_ms: number; end_ms: number }[] = [];
+  /** Why transcription can't start with a recording (the backend checks the model), or null. */
+  startTranscribeError: string | null = null;
   /** The recording in progress, as `recording_in_progress` reports it. */
-  inProgress: { startedBy: "you" | "auto"; elapsedMs: number; segments: Segment[]; live: object } | null = null;
+  inProgress: { startedBy: "you" | "auto"; elapsedMs: number; segments: Segment[]; live: object; place?: object | null } | null = null;
   /** Path `stop_recording` saves the recording under. */
   autoSavePath: (state: SessionState) => string = (state) => recordingPath(state.session_id);
   /** Per-command overrides; take precedence over the built-in handlers. */
@@ -319,6 +321,7 @@ export class FakeBackend {
       others: othersIds.map(name).sort(),
       people: Object.fromEntries(othersIds.map((id) => [id, name(id)])),
       guild_id: s.guild_id,
+      channel_id: s.channel_id,
       transcribed: s.transcript_texts.some((t) => t?.trim()),
       size_bytes: 1024 * 1024,
     };
@@ -392,9 +395,14 @@ export class FakeBackend {
         this.projects.delete(args.path);
         this.saved.delete(args.path);
         return null;
-      case "start_recording":
-        this.inProgress = { startedBy: "you", elapsedMs: 0, segments: [], live: LIVE_OFF };
-        return null;
+      case "start_recording": {
+        // The backend switches transcription on with the setting (and the rules, not faked here).
+        const transcribe = this.settings.transcribe_while_recording === true && !this.startTranscribeError;
+        const r = this.nextRecording;
+        const place = r && { channelId: r.channel_id, channelName: r.channel_name, guildId: r.guild_id, guildName: r.guild_name, otherPerson: null };
+        this.inProgress = { startedBy: "you", elapsedMs: 0, segments: [], live: { ...LIVE_OFF, on: transcribe }, place };
+        return this.settings.transcribe_while_recording ? this.startTranscribeError : null;
+      }
       case "stop_recording":
         return this.stop();
       case "recording_in_progress":

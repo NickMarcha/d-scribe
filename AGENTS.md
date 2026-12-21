@@ -107,6 +107,8 @@ Logs go to the terminal (WASAPI trace filtered out) and to a file. Log file: `%A
 
 ## Settings
 
+Rules (`src/rules.ts`, `RuleEditor.tsx`, `RuleShortcut.tsx`): `auto_record_rules` and `auto_transcribe_rules`, each `{ mode: "except" | "only", items: [{ kind: "server" | "channel" | "person", id, name }] }`; a person means your 1:1 calls with them. Matched in the backend (`auto_record::rule_matches`) when a recording starts; who joins later never changes it. The transcription list applies to every start, manual too; the recording's own switch overrides it.
+
 Settings stored in `settings.json` (tauri-plugin-store). Edited in the settings window, one page each: **Recording** (auto-record (turning it on asks for confirmation with a short note about recording rules), transcribe while recording, don't record my microphone while I'm muted, start at login via the autostart plugin, unsaved retention days and size limit, recordings folder, segment merge buffer), **Audio** (`AudioSettings.tsx`: mic device, source for others, Test buttons), **Discord** (connect, optional Client ID), **Models** (engines, model registry, add Whisper/remote model, remote sources), **Languages** (per language: a model, an optional smaller one while recording (empty = the same), English turns), **AI**, **About** (version, update check, folders). Every setting saves when it changes; there is no Save button.
 
 ## Gotchas

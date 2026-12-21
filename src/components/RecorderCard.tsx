@@ -15,7 +15,7 @@ export function RecorderCard() {
 
   async function start() {
     setBlocker(null);
-    const why = await startRecording({ slot: selected, startedBy: "you" });
+    const why = await startRecording();
     if (why) setBlocker(why);
     else openTab({ kind: "live" });
   }

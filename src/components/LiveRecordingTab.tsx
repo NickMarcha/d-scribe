@@ -4,11 +4,17 @@ import { Blocked } from "./Blocked";
 import type { Blocker } from "../blockers";
 import { setLive, stopRecording, textKey, useRecorder, type LiveState } from "../recorder";
 import { liveModelOf, type LanguageSlot } from "../types";
+import { Menu } from "./Menu";
+import { RuleShortcut } from "./RuleShortcut";
+import { personName } from "../people";
+import { useRecordings } from "../recordings/list";
+import type { RuleItem } from "../rules";
 import "./Session.css";
 
 /** The recording in progress: Stop, the Transcribe while recording switch and each turn so far. */
 export function LiveRecordingTab() {
   const rec = useRecorder();
+  const recordings = useRecordings();
   const [blocker, setBlocker] = useState<Blocker | null>(null);
   const segments = [...rec.segments].sort((a, b) => a.start_ms - b.start_ms);
 
@@ -33,6 +39,18 @@ export function LiveRecordingTab() {
             <button type="button" className="stop-btn" onClick={stopRecording}>
               Stop recording
             </button>
+            {rec.place && (
+              <Menu label="More" title="Choose which calls record and transcribe on their own">
+                {(close) => (
+                  <>
+                    {placeItems(rec.place!, (id) => personName(id, recordings)).flatMap((item) => [
+                      <RuleShortcut key={`r-${item.kind}`} settingKey="auto_record_rules" item={item} onDone={close} />,
+                      <RuleShortcut key={`t-${item.kind}`} settingKey="auto_transcribe_rules" item={item} onDone={close} />,
+                    ])}
+                  </>
+                )}
+              </Menu>
+            )}
           </div>
         </div>
         <p className="field-hint">{liveHint(rec.live)}</p>
@@ -44,6 +62,15 @@ export function LiveRecordingTab() {
       </div>
     </div>
   );
+}
+
+/** What the recording's place can be listed as: the person in a 1:1 call, else the channel and server. */
+function placeItems(place: NonNullable<ReturnType<typeof useRecorder>["place"]>, nameOf: (id: string) => string): RuleItem[] {
+  if (place.otherPerson) return [{ kind: "person", id: place.otherPerson, name: nameOf(place.otherPerson) }];
+  const items: RuleItem[] = [];
+  if (place.channelId) items.push({ kind: "channel", id: place.channelId, name: place.channelName || "this channel" });
+  if (place.guildId) items.push({ kind: "server", id: place.guildId, name: place.guildName || "this server" });
+  return items;
 }
 
 /** Why the text here can be rougher than after a full transcription, and what to do about it. */

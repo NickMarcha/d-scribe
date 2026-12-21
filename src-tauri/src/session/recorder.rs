@@ -176,6 +176,38 @@ pub fn finished_segments() -> Vec<SessionSegment> {
     ACTIVE_SESSION.lock().unwrap().as_ref().map(|s| s.segments.clone()).unwrap_or_default()
 }
 
+/// Where the recording in progress is, for the shortcuts that put it on a rules list.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Place {
+    pub channel_id: Option<String>,
+    pub channel_name: Option<String>,
+    pub guild_id: Option<String>,
+    pub guild_name: Option<String>,
+    /// In a 1:1 call, the other person.
+    pub other_person: Option<String>,
+}
+
+pub fn place() -> Option<Place> {
+    let guard = ACTIVE_SESSION.lock().unwrap();
+    let s = guard.as_ref()?;
+    let other_person = (s.channel_type == Some(1))
+        .then(|| {
+            let mut others: Vec<&String> =
+                s.user_labels.keys().chain(s.participants.keys()).filter(|id| Some(*id) != s.self_user_id.as_ref()).collect();
+            others.sort();
+            others.first().map(|id| id.to_string())
+        })
+        .flatten();
+    Some(Place {
+        channel_id: s.channel_id.clone(),
+        channel_name: s.channel_name.clone(),
+        guild_id: s.guild_id.clone(),
+        guild_name: s.guild_name.clone(),
+        other_person,
+    })
+}
+
 /// Milliseconds since the recording started, or None when nothing is being recorded.
 pub fn elapsed_ms() -> Option<u64> {
     ACTIVE_SESSION.lock().unwrap().as_ref().map(|s| elapsed_ms_since(s.started))

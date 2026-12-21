@@ -6,6 +6,7 @@ import { placeLabel } from "./RecordingsOverview";
 import { formatMs } from "./transcriptOps";
 import { setStatus } from "../status";
 import { Avatar } from "./Avatar";
+import { RuleShortcut } from "./RuleShortcut";
 import "./Session.css";
 import "./People.css";
 
@@ -55,6 +56,16 @@ export function PersonTab({ userId }: { userId: string }) {
           />
         </label>
         <p className="field-hint">Shows instead of their Discord name in every recording. Leave empty to use the Discord name.</p>
+
+        <h3>Calls with {name}</h3>
+        <div className="person-rules">
+          <RuleShortcut settingKey="auto_record_rules" item={{ kind: "person", id: userId, name }} />
+          <RuleShortcut settingKey="auto_transcribe_rules" item={{ kind: "person", id: userId, name }} />
+        </div>
+        <p className="field-hint">
+          For your 1:1 calls with {name}, when Auto-record or Transcribe while recording is on. Group calls and
+          server channels follow their own lists in Settings.
+        </p>
 
         <h3>On Discord</h3>
         {discordRows.length === 0 ? (

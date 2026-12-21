@@ -80,8 +80,17 @@ describe("transcribe while recording", () => {
   it("starts with the recording when the setting is on", async () => {
     const backend = defaultBackend({ settings: baseSettings({ transcribe_while_recording: true }) });
     await startRecording(backend);
-    await waitFor(() => expect(backend.callsTo("set_live_transcription")).toHaveLength(1));
-    expect(backend.callsTo("set_live_transcription")[0].args).toMatchObject({ on: true, modelId: "base.en" });
+    // The backend switched it on with the recording; the switch shows it.
+    expect(screen.getByRole("switch", SWITCH)).toBeChecked();
+    expect(backend.callsTo("set_live_transcription")).toHaveLength(0);
+  });
+
+  it("says why transcription didn't start with the recording", async () => {
+    const backend = defaultBackend({ settings: baseSettings({ transcribe_while_recording: true }) });
+    backend.startTranscribeError = "The base.en model isn't downloaded.";
+    await startRecording(backend);
+    expect(screen.getByRole("switch", SWITCH)).not.toBeChecked();
+    expect(screen.getByText("Not transcribing while recording: The base.en model isn't downloaded.")).toBeInTheDocument();
   });
 
   it("Stop finishes the turns it hadn't reached, with the live model", async () => {
