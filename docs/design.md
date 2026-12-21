@@ -963,6 +963,14 @@ Different from the plan above, on purpose:
 
 ### 5. People
 
+Built so far (step 1, names): `people.rs` keeps `people.json` (names, nicknames by server, avatar hash, alias, first and last seen) and resolves names with `display_name`; `people.ts` mirrors it with `resolveName`, `useNames` and `nameOf`. Both follow `tests/people_cases.json`. Recordings store `participants` (from the channel's voice states, including people who join mid-call, picked up by the 500 ms tick) and `speaker_aliases`. `ProjectMeta` gains `speaker_ids`, `people` (id to resolved name, you left out) and `guild_id`. `export_transcript` takes the recording's path and resolves names itself. The sidebar has Recordings and People; a person opens as a tab (name field, Discord names, recordings together); a speaker's name in the reader and in the new Speakers section of the right panel opens a small panel to rename them, everywhere or only in this recording, or to open the person.
+
+Different from the plan above, on purpose:
+- The People list also shows people who are only in older recordings (from `ProjectMeta.people`), so it isn't empty until the next call.
+- You are left out of `people.json` and the People list.
+- Stats and AI prompts get the resolved names by mapping the segments' `speaker_name` before they read them, so neither needed its own resolver.
+
+
 - `people.json`, `people.rs`, `people.ts`, name resolution on both sides, the shared fixture.
 - `participants`, `speaker_aliases`, `events` in `recording.json`.
 - People list in the sidebar, person tab, alias popover, Speakers panel.
@@ -976,6 +984,9 @@ Different from the plan above, on purpose:
 - Can merge in three steps: names and aliases, then pictures and icons, then events and auto-record.
 
 ### 6. Queue and search
+
+Search across every transcript opens as its own tab (asked for by the user), not only as results under the sidebar list: a search box, the matches grouped by recording, and filters like the recordings list has. The sidebar box keeps filtering the list.
+
 
 - `transcription/queue.rs`, `auto_transcribe`, the `transcription` states, task bar entries with cancel.
 - Transcribe button goes through the queue.

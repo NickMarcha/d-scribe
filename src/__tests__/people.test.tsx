@@ -1,0 +1,112 @@
+// Typing into a field that already has focus skips the click: in jsdom everything is laid out at
+// zero size, so a click lands on the sidebar's resize handle, which takes focus.
+//
+// People: names come from one rule (shared with the backend), you can rename someone everywhere
+// or in one recording, and the People list opens a tab per person.
+
+import { describe, expect, it } from "vitest";
+import cases from "../../tests/people_cases.json";
+import { resolveName, type People } from "../people";
+import { PATH_A, defaultBackend, recordingA } from "./fakeBackend";
+import { openRecording, renderApp, screen, settle, waitFor, within } from "./ui";
+
+const sidebar = () => screen.getByRole("complementary", { name: "Recordings" });
+const transcriptName = (name: string) => screen.getAllByRole("button", { name }).find((b) => b.closest(".transcript"))!;
+
+describe("names", () => {
+  it.each(cases as { name: string; user_id: string; people: People; recording: object; expected: string }[])("$name", (c) => {
+    expect(resolveName(c.user_id, c.recording, c.people)).toBe(c.expected);
+  });
+});
+
+describe("renaming", () => {
+  it("a name given in a transcript shows everywhere", async () => {
+    const backend = defaultBackend();
+    const user = await renderApp();
+    await openRecording(user, /Alpha server/);
+
+    await user.click(transcriptName("Bob"));
+    const name = screen.getByRole("textbox", { name: "Name" });
+    await user.type(name, "Robert", { skipClick: true });
+    await user.click(screen.getByRole("button", { name: "Rename" }));
+
+    await waitFor(() => expect(transcriptName("Robert")).toBeInTheDocument());
+    expect(backend.people.u2?.alias).toBe("Robert");
+    expect(screen.queryAllByRole("button", { name: "Bob" }).filter((b) => b.closest(".transcript"))).toHaveLength(0);
+    // The recordings list names people as the backend resolves them.
+    await waitFor(() => expect(within(sidebar()).getAllByText(/Robert/).length).toBeGreaterThan(0));
+  });
+
+  it("Only in this recording keeps the name in that recording", async () => {
+    const backend = defaultBackend();
+    const user = await renderApp();
+    await openRecording(user, /Alpha server/);
+
+    await user.click(transcriptName("Bob"));
+    await user.type(screen.getByRole("textbox", { name: "Name" }), "Bobby", { skipClick: true });
+    await user.click(screen.getByRole("checkbox", { name: "Only in this recording" }));
+    await user.click(screen.getByRole("button", { name: "Rename" }));
+
+    await waitFor(() => expect(transcriptName("Bobby")).toBeInTheDocument());
+    await settle();
+    expect(backend.projects.get(PATH_A)?.speaker_aliases).toEqual({ u2: "Bobby" });
+    expect(backend.people.u2?.alias ?? null).toBeNull();
+    expect(backend.calls.some((c) => c.cmd === "set_alias")).toBe(false);
+  });
+
+  it("names from Discord win over the stored label, and a name you give wins over both", async () => {
+    defaultBackend({
+      projects: {
+        [PATH_A]: recordingA({ participants: { u2: { username: "bob_k", global_name: "Bob Kvam", nick: null, avatar: null } } }),
+      },
+      people: { u2: { username: "bob_k", global_name: "Bob Kvam" } },
+    });
+    const user = await renderApp();
+    await openRecording(user, /Alpha server/);
+    expect(transcriptName("Bob Kvam")).toBeInTheDocument();
+  });
+});
+
+describe("people list", () => {
+  it("lists the people you recorded and opens a tab per person", async () => {
+    const backend = defaultBackend({ people: { u2: { username: "bob_k", global_name: "Bob" } } });
+    const user = await renderApp();
+    await user.click(screen.getByRole("button", { name: "People" }));
+
+    const bob = await within(sidebar()).findByRole("button", { name: /^Bob/ });
+    expect(bob).toHaveTextContent("1 recording");
+    // You aren't in your own list.
+    expect(within(sidebar()).queryByRole("button", { name: /^Alice/ })).toBeNull();
+    // Dan is only in a recording, not in people.json yet, and still listed.
+    expect(within(sidebar()).getByRole("button", { name: /^Dan/ })).toBeInTheDocument();
+
+    await user.click(bob);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Bob" })).toHaveAttribute("aria-selected", "true"));
+    expect(screen.getByText("bob_k")).toBeInTheDocument();
+
+    const name = screen.getByRole("textbox", { name: "Name" });
+    name.focus();
+    await user.type(name, "Robert{Enter}", { skipClick: true });
+    await waitFor(() => expect(backend.people.u2?.alias).toBe("Robert"));
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Robert" })).toBeInTheDocument());
+
+    // The recordings you share open from the person.
+    await user.click(screen.getByRole("button", { name: /Alpha server/ }));
+    await screen.findByRole("button", { name: "Transcribe" });
+    expect(transcriptName("Robert")).toBeInTheDocument();
+  });
+});
+
+describe("export", () => {
+  it("asks the backend to write the saved recording, which resolves names itself", async () => {
+    const backend = defaultBackend();
+    const user = await renderApp();
+    await openRecording(user, /Alpha server/);
+    backend.handlers["plugin:dialog|save"] = () => "C:\\out\\a.srt";
+    await user.click(screen.getByRole("button", { name: "More" }));
+    await user.click(screen.getByRole("button", { name: /SRT/ }));
+    await waitFor(() => expect(backend.calls.some((c) => c.cmd === "export_transcript")).toBe(true));
+    const call = backend.calls.find((c) => c.cmd === "export_transcript")!;
+    expect(call.args).toMatchObject({ recording: PATH_A, path: "C:\\out\\a.srt", format: "srt" });
+  });
+});

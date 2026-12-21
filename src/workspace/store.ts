@@ -10,6 +10,7 @@ import { createStore } from "../store";
 export type TabRef =
   | { kind: "recording"; path: string } // path of recording.json
   | { kind: "live" } // the recording in progress;
+  | { kind: "person"; userId: string }
 
 export type Model = WorkspaceModel<TabRef>;
 type Handle = WorkspaceImperativeHandle<TabRef>;
@@ -20,7 +21,8 @@ export interface WorkspaceState {
   activeTabId: string | null;
   sidebarOpen: boolean;
   panelOpen: boolean;
-  panelSection: "stats" | "ai";
+  panelSection: "speakers" | "stats" | "ai";
+  sidebarSection: "recordings" | "people";
   /** Window under 900 px: the sidebar and the panel open over the panes, one at a time. */
   narrow: boolean;
   overlay: "sidebar" | "details" | null;
@@ -32,6 +34,7 @@ const workspace = createStore<WorkspaceState>({
   sidebarOpen: true,
   panelOpen: true,
   panelSection: "stats",
+  sidebarSection: "recordings",
   narrow: false,
   overlay: null,
 });
@@ -48,7 +51,9 @@ export function setHandle(h: Handle | null) {
 
 /** The tab id for a ref. One tab per recording (and one live tab, one settings tab). */
 export function tabId(ref: TabRef): string {
-  return ref.kind === "recording" ? `recording:${ref.path}` : ref.kind;
+  if (ref.kind === "recording") return `recording:${ref.path}`;
+  if (ref.kind === "person") return `person:${ref.userId}`;
+  return ref.kind;
 }
 
 /** Every tab in the layout, in order: left to right, top to bottom. */
@@ -116,7 +121,9 @@ export function modelChanged(model: Model) {
 // ---- commands ----------------------------------------------------------------------------------
 
 function title(ref: TabRef) {
-  return ref.kind === "live" ? "Recording" : ref.path;
+  if (ref.kind === "recording") return ref.path;
+  if (ref.kind === "person") return ref.userId;
+  return "Recording";
 }
 
 /**
@@ -236,6 +243,11 @@ export function setPanelSection(section: WorkspaceState["panelSection"]) {
   scheduleSave();
 }
 
+export function setSidebarSection(section: WorkspaceState["sidebarSection"]) {
+  workspace.set((s) => ({ ...s, sidebarSection: section }));
+  scheduleSave();
+}
+
 // ---- workspace.json -----------------------------------------------------------------------------
 
 let file: Promise<Store> | null = null;
@@ -258,6 +270,7 @@ export async function saveWorkspace() {
     sidebarOpen: s.sidebarOpen,
     panelOpen: s.panelOpen,
     panelSection: s.panelSection,
+    sidebarSection: s.sidebarSection,
   });
   await f.save();
 }
@@ -278,7 +291,8 @@ export async function loadWorkspace(keep: (ref: TabRef) => boolean) {
     ...s,
     sidebarOpen: saved?.sidebarOpen ?? true,
     panelOpen: saved?.panelOpen ?? true,
-    panelSection: saved?.panelSection === "ai" ? "ai" : "stats",
+    panelSection: saved?.panelSection === "ai" || saved?.panelSection === "speakers" ? saved.panelSection : "stats",
+    sidebarSection: saved?.sidebarSection === "people" ? "people" : "recordings",
     layout: (layout as Model | null) ?? (EMPTY_MODEL as Model),
   }));
 }

@@ -177,21 +177,21 @@ button.primary:hover:not(:disabled) {
 /* Bars and headers: buttons and selects have no box until hovered, so a row of actions reads as
    one line instead of a row of boxes. Inputs keep their border; the main action stays filled. */
 :is(.app-toolbar, .session-head, .transcript-toolbar, .bottom-bar, .sidebar-section-head, .recordings-search)
-  :is(button, select):not(.primary, .stop-btn, .link-button, .transcript-tabs *, .menu-panel *) {
+  :is(button, select):not(.primary, .stop-btn, .link-button, .transcript-tabs *, .sidebar-tabs *, .menu-panel *) {
   background-color: transparent;
   border-color: transparent;
 }
 
 :is(.app-toolbar, .session-head, .transcript-toolbar, .bottom-bar, .sidebar-section-head, .recordings-search)
-  :is(button, select):not(.primary, .stop-btn, .link-button, .transcript-tabs *, .menu-panel *, .active):hover:not(:disabled) {
+  :is(button, select):not(.primary, .stop-btn, .link-button, .transcript-tabs *, .sidebar-tabs *, .menu-panel *, .active):hover:not(:disabled) {
   background-color: var(--surface-hover);
   border-color: transparent;
 }
 
 :is(.app-toolbar, .session-head, .transcript-toolbar, .bottom-bar, .sidebar-section-head, .recordings-search)
-  button.active:not(.primary, .transcript-tabs *, .menu-panel *),
+  button.active:not(.primary, .transcript-tabs *, .sidebar-tabs *, .menu-panel *),
 :is(.app-toolbar, .session-head, .transcript-toolbar, .bottom-bar, .sidebar-section-head, .recordings-search)
-  button.active:not(.primary, .transcript-tabs *, .menu-panel *):hover:not(:disabled) {
+  button.active:not(.primary, .transcript-tabs *, .sidebar-tabs *, .menu-panel *):hover:not(:disabled) {
   background-color: var(--accent-soft);
   border-color: transparent;
   color: var(--accent-text);
@@ -371,6 +371,33 @@ button.active:hover:not(:disabled) {
   font-size: 13px;
   font-weight: 600;
   color: var(--text-muted);
+}
+
+.sidebar-tabs {
+  display: flex;
+  gap: 8px;
+}
+
+.sidebar-tabs button,
+.sidebar-tabs button:hover:not(:disabled) {
+  padding: 2px 0;
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.sidebar-tabs button:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.sidebar-tabs button.active,
+.sidebar-tabs button.active:hover:not(:disabled) {
+  color: var(--text);
+  border-bottom-color: var(--accent);
 }
 
 .sidebar-section-head .menu > button {

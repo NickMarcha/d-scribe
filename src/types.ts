@@ -7,6 +7,14 @@ export interface SessionSegment {
   speaker_name: string | null;
 }
 
+/** Someone in a call as Discord described them then. */
+export interface Participant {
+  username?: string | null;
+  global_name?: string | null;
+  nick?: string | null;
+  avatar?: string | null;
+}
+
 /** A recording as stored in its `recording.json`. */
 export interface SessionState {
   session_id: string;
@@ -19,6 +27,10 @@ export interface SessionState {
   channel_type?: number; // 1=dm, 2=guild_voice, 3=group_dm
   self_user_id: string | null;
   user_labels?: Record<string, string>;
+  /** Everyone in the call, as Discord named them then. */
+  participants?: Record<string, Participant>;
+  /** Names given in this recording only, by user id. */
+  speaker_aliases?: Record<string, string>;
   segments: SessionSegment[];
   transcript_texts: string[];
   audio_paths: { loopback: string | null; microphone: string | null };

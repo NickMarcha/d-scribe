@@ -1,0 +1,170 @@
+.people-rows,
+.person-recordings {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* One person or shared recording: a name and a short line under it. */
+.people-row,
+.person-recordings button {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 6px 8px;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius);
+  text-align: left;
+}
+
+.people-row:hover:not(:disabled),
+.person-recordings button:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: transparent;
+}
+
+.people-row.active,
+.people-row.active:hover:not(:disabled) {
+  background: var(--accent-soft);
+}
+
+.people-row-name {
+  max-width: 100%;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.people-row-meta {
+  max-width: 100%;
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Person tab */
+
+.person-page {
+  max-width: 560px;
+  padding: 16px 24px 24px;
+}
+
+.person-page h3 {
+  margin: 24px 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.person-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.person-names {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 16px;
+  row-gap: 4px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.person-names-row {
+  display: contents;
+}
+
+.person-names dt {
+  color: var(--text-muted);
+}
+
+.person-names dd {
+  margin: 0;
+}
+
+/* Rename from a transcript */
+
+.speaker-popover {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 260px;
+  padding: 8px;
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.speaker-popover-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-weight: 500;
+}
+
+.speaker-popover .field-hint {
+  margin: 0;
+}
+
+.speaker-popover-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.speaker-popover-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* A speaker's name in the reader opens the rename panel. */
+div.reader-speaker {
+  overflow: visible;
+}
+
+.reader-speaker .menu > button,
+.reader-speaker .menu > button:hover:not(:disabled),
+.reader-speaker .menu > button.active {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  color: inherit;
+  cursor: pointer;
+}
+
+.reader-speaker .menu > button:hover:not(:disabled),
+.reader-speaker .menu > button.active {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* Speakers in the right panel */
+
+.speakers-panel ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.speakers-panel li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.speakers-panel .people-row-meta {
+  flex: none;
+}

@@ -1,0 +1,82 @@
+[
+  {
+    "name": "the name given in this recording comes first",
+    "user_id": "201",
+    "people": { "201": { "alias": "Alexander", "global_name": "Alex" } },
+    "recording": {
+      "speaker_aliases": { "201": "Alex B." },
+      "participants": { "201": { "nick": "Ops Alex", "global_name": "Alex", "username": "alex_b" } }
+    },
+    "expected": "Alex B."
+  },
+  {
+    "name": "then the name you gave them",
+    "user_id": "201",
+    "people": { "201": { "alias": "Alexander", "global_name": "Alex" } },
+    "recording": { "participants": { "201": { "nick": "Ops Alex", "username": "alex_b" } } },
+    "expected": "Alexander"
+  },
+  {
+    "name": "a blank name given in the recording is skipped",
+    "user_id": "201",
+    "people": { "201": { "alias": "Alexander" } },
+    "recording": { "speaker_aliases": { "201": "  " } },
+    "expected": "Alexander"
+  },
+  {
+    "name": "then the nickname in that call",
+    "user_id": "201",
+    "people": { "201": { "global_name": "Alex" } },
+    "recording": { "participants": { "201": { "nick": "Ops Alex", "global_name": "Alex", "username": "alex_b" } } },
+    "expected": "Ops Alex"
+  },
+  {
+    "name": "then the display name from the call",
+    "user_id": "201",
+    "people": { "201": { "global_name": "Lex" } },
+    "recording": { "participants": { "201": { "global_name": "Alex", "username": "alex_b" } } },
+    "expected": "Alex"
+  },
+  {
+    "name": "then the display name Discord gave later",
+    "user_id": "201",
+    "people": { "201": { "global_name": "Lex" } },
+    "recording": { "participants": { "201": { "username": "alex_b" } } },
+    "expected": "Lex"
+  },
+  {
+    "name": "then the username",
+    "user_id": "201",
+    "people": {},
+    "recording": { "participants": { "201": { "username": "alex_b" } } },
+    "expected": "alex_b"
+  },
+  {
+    "name": "older recordings fall back to the stored label",
+    "user_id": "201",
+    "people": {},
+    "recording": { "user_labels": { "201": "Alex" } },
+    "expected": "Alex"
+  },
+  {
+    "name": "or the name on a segment",
+    "user_id": "201",
+    "people": {},
+    "recording": { "segments": [{ "start_ms": 0, "end_ms": 1000, "user_id": "201", "speaker_name": "Alex" }] },
+    "expected": "Alex"
+  },
+  {
+    "name": "an alias also covers old recordings",
+    "user_id": "201",
+    "people": { "201": { "alias": "Alexander" } },
+    "recording": { "user_labels": { "201": "Alex" } },
+    "expected": "Alexander"
+  },
+  {
+    "name": "the id when nothing else is known",
+    "user_id": "201",
+    "people": {},
+    "recording": {},
+    "expected": "201"
+  }
+]

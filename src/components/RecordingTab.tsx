@@ -11,7 +11,9 @@ import { useSetting } from "../settingsStore";
 import { useLanguage } from "../language";
 import { transcriptionBlocker, type Blocker } from "../blockers";
 import { setStatus } from "../status";
-import { change, edit, openDoc, redo, transcriptData, undo, useDoc } from "../recordings/docs";
+import { change, edit, flushDoc, openDoc, redo, transcriptData, undo, useDoc } from "../recordings/docs";
+import { nameOf, useNames } from "../people";
+import { SpeakerPopover } from "./SpeakerPopover";
 import { setSaved, useRecordings } from "../recordings/list";
 import { transcribe, useTranscribing } from "../transcribe";
 import { openTab, useWorkspace, tabId } from "../workspace/store";
@@ -21,20 +23,19 @@ import "./Session.css";
 
 type RegistryModel = { id: string };
 
-/** The title a recording shows: its own title, or where the call was. */
-export function recordingTitle(state: Pick<SessionState, "title" | "guild_name" | "channel_name" | "channel_type" | "user_labels" | "self_user_id">) {
+/** The title a recording shows: its own title, or where the call was. Read people with `usePeople` to follow renames. */
+export function recordingTitle(state: SessionState) {
   return state.title || placeOf(state);
 }
 
-function placeOf(state: Pick<SessionState, "guild_name" | "channel_name" | "channel_type" | "user_labels" | "self_user_id">) {
+function placeOf(state: SessionState) {
+  const ids = new Set([...Object.keys(state.participants ?? {}), ...Object.keys(state.user_labels ?? {})]);
+  ids.delete(state.self_user_id ?? "");
   return placeLabel({
     guild_name: state.guild_name,
     channel_name: state.channel_name,
     channel_type: state.channel_type ?? null,
-    others: Object.entries(state.user_labels ?? {})
-      .filter(([id]) => id !== state.self_user_id)
-      .map(([, name]) => name)
-      .sort(),
+    others: [...ids].map((id) => nameOf(id, state)).sort(),
   });
 }
 
@@ -62,6 +63,7 @@ function OpenRecording({ path, state, canUndo, canRedo }: { path: string; state:
   const [retranscribeModelId, setRetranscribeModelId] = useState("");
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
   const [blocker, setBlocker] = useState<Blocker | null>(null);
+  const names = useNames(state);
 
   const segments = state.segments;
   const place = placeOf(state);
@@ -95,12 +97,9 @@ function OpenRecording({ path, state, canUndo, canRedo }: { path: string; state:
     player.play();
   }
 
-  const speakers: Speaker[] = (() => {
-    const map = new Map<string, string>();
-    for (const [id, name] of Object.entries(state.user_labels ?? {})) map.set(id, name);
-    for (const seg of segments) if (!map.has(seg.user_id)) map.set(seg.user_id, seg.speaker_name ?? seg.user_id);
-    return [...map].map(([id, name]) => ({ id, name }));
-  })();
+  const speakers: Speaker[] = [
+    ...new Set([...Object.keys(state.participants ?? {}), ...Object.keys(state.user_labels ?? {}), ...segments.map((s) => s.user_id)]),
+  ].map((id) => ({ id, name: names(id) }));
 
   function setTitle(title: string) {
     if ((state.title ?? "") === title) return;
@@ -155,12 +154,8 @@ function OpenRecording({ path, state, canUndo, canRedo }: { path: string; state:
         filters: [{ name: format.toUpperCase(), extensions: [format] }],
       });
       if (target) {
-        await invoke("export_transcript", {
-          path: target,
-          format,
-          segments: state.segments,
-          texts: state.segments.map((_, i) => state.transcript_texts[i] ?? ""),
-        });
+        await flushDoc(path);
+        await invoke("export_transcript", { recording: path, path: target, format });
         setStatus(`Exported to ${format.toUpperCase()}.`);
       }
     } catch (e) {
@@ -268,6 +263,8 @@ function OpenRecording({ path, state, canUndo, canRedo }: { path: string; state:
         activeIndex={activeIndex}
         editable
         speakers={speakers}
+        nameOf={names}
+        speakerMenu={(userId, close) => <SpeakerPopover path={path} rec={state} userId={userId} close={close} />}
         onSeek={seekToSegment}
         onEdit={(next, key) => edit(path, next, key)}
         canUndo={canUndo}

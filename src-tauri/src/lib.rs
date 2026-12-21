@@ -4,6 +4,7 @@ mod discord_rpc;
 mod export;
 mod live;
 mod paths;
+mod people;
 mod project;
 mod session;
 mod transcription;
@@ -169,6 +170,7 @@ fn start_recording(
     let channel_info =
         get_channel_info().ok_or("Not connected to Discord. Connect in Settings first.")?;
     let user_labels: std::collections::HashMap<String, String> = channel_info.user_labels.clone();
+    people::seen(&app, &channel_info.participants, channel_info.guild_id.as_deref(), channel_info.self_user_id.as_deref());
     let self_user_id = channel_info.self_user_id.clone();
     let dir = project::create_recording_dir(
         &app,
@@ -195,6 +197,7 @@ fn start_recording(
         channel_info.channel_type,
         self_user_id.clone(),
         user_labels,
+        channel_info.participants,
         segment_merge_buffer_ms.unwrap_or(1000),
         session_id,
     );
@@ -237,6 +240,10 @@ fn spawn_segment_tick(app: tauri::AppHandle) {
         while is_recording() && RECORDING_ID.load(Ordering::SeqCst) == id {
             interval.tick().await;
             flush_pending_if_elapsed();
+            if let Some(info) = get_channel_info() {
+                let joined = session::merge_participants(&info.channel_id, &info.participants, &info.user_labels);
+                people::seen(&app, &joined, info.guild_id.as_deref(), info.self_user_id.as_deref());
+            }
             let segments = finished_segments();
             for seg in segments.iter().skip(sent) {
                 let _ = app.emit("recording-segment", seg);
@@ -841,19 +848,30 @@ async fn run_ai_command(app: tauri::AppHandle, command: String, input: String) -
     ai::run_command(&command, &input, &work_dir).await
 }
 
+/// Writes the recording at `recording` (its `recording.json`) as subtitles to `path`, with
+/// names resolved here rather than taken from the window.
 #[tauri::command]
-fn export_transcript(
-    path: String,
-    format: String,
-    segments: Vec<SessionSegment>,
-    texts: Vec<String>,
-) -> Result<(), String> {
+fn export_transcript(app: tauri::AppHandle, recording: String, path: String, format: String) -> Result<(), String> {
+    let state = load_project(std::path::Path::new(&recording))?;
+    let people = people::load(&app);
+    let names: Vec<String> = state.segments.iter().map(|s| people::display_name(&s.user_id, &state, &people)).collect();
     let p = std::path::Path::new(&path);
     match format.as_str() {
-        "srt" => export_srt(p, &segments, &texts),
-        "vtt" => export_vtt(p, &segments, &texts),
+        "srt" => export_srt(p, &state.segments, &state.transcript_texts, &names),
+        "vtt" => export_vtt(p, &state.segments, &state.transcript_texts, &names),
         _ => Err(format!("Unsupported format: {}", format)),
     }
+}
+
+#[tauri::command]
+fn list_people(app: tauri::AppHandle) -> people::People {
+    people::load(&app)
+}
+
+/// Sets the name you gave someone; empty clears it.
+#[tauri::command]
+fn set_alias(app: tauri::AppHandle, user_id: String, alias: String) -> Result<(), String> {
+    people::set_alias(&app, &user_id, &alias)
 }
 
 /// Log directory next to the recordings (the app data folder: %APPDATA%\d-scribe on Windows,
@@ -990,6 +1008,8 @@ pub fn run() {
             purge_recent_command,
             set_project_saved_command,
             export_transcript,
+            list_people,
+            set_alias,
             list_models_command,
             download_model_command,
             list_installed_model_names_command,

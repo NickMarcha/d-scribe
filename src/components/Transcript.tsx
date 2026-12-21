@@ -10,6 +10,7 @@ import {
   type TranscriptData,
 } from "./transcriptOps";
 import { setSetting, useSetting } from "../settingsStore";
+import { Menu } from "./Menu";
 import "./Transcript.css";
 
 export interface Speaker {
@@ -23,6 +24,10 @@ interface TranscriptProps {
   /** False while recording: read view only. */
   editable: boolean;
   speakers: Speaker[];
+  /** The name a speaker shows under. */
+  nameOf: (userId: string) => string;
+  /** Content of the small panel that opens from a speaker's name (renaming them). */
+  speakerMenu?: (userId: string, close: () => void) => ReactNode;
   onSeek: (index: number) => void;
   /** `coalesceKey` groups consecutive edits (typing in one segment) into one undo step. */
   onEdit: (next: TranscriptData, coalesceKey?: string) => void;
@@ -160,6 +165,8 @@ export function Transcript(props: TranscriptProps) {
             query={query.trim()}
             currentMatch={currentMatch}
             layout={layout}
+            nameOf={props.nameOf}
+            speakerMenu={props.speakerMenu}
           />
         ) : (
           <Editor {...props} setRowRef={setRowRef} />
@@ -250,6 +257,8 @@ function Reader({
   query,
   currentMatch,
   layout,
+  nameOf,
+  speakerMenu,
 }: {
   data: TranscriptData;
   activeIndex: number | null;
@@ -259,12 +268,14 @@ function Reader({
   /** Segment of the search result being shown; its matches stand out. */
   currentMatch: number | null;
   layout: ReaderLayout;
+  nameOf: (userId: string) => string;
+  speakerMenu?: (userId: string, close: () => void) => ReactNode;
 }) {
   // Once there is text, leave out segments without any (silence, noise).
   const hasText = data.texts.some((t) => t?.trim());
   const blocks = useMemo(() => {
     const keep = data.segments.map((_, i) => i).filter((i) => !hasText || (data.texts[i] ?? "").trim());
-    const grouped = groupBlocks(keep.map((i) => data.segments[i])).map((b) => ({ ...b, indices: b.indices.map((j) => keep[j]) }));
+    const grouped = groupBlocks(keep.map((i) => data.segments[i]), nameOf).map((b) => ({ ...b, indices: b.indices.map((j) => keep[j]) }));
     if (layout === "turns") return grouped;
     // Start a new paragraph after a long pause, so a speaker's lines don't run together for minutes.
     return grouped.flatMap((b) => {
@@ -277,7 +288,8 @@ function Reader({
       }
       return parts;
     });
-  }, [data.segments, data.texts, hasText, layout]);
+  }, [data.segments, data.texts, hasText, layout, nameOf]);
+  const head = (block: { userId: string; speaker: string }) => <SpeakerName block={block} menu={speakerMenu} />;
 
   const segment = (i: number) => {
     const text = (data.texts[i] ?? "").trim();
@@ -299,12 +311,12 @@ function Reader({
     <>
       {!hasText && <p className="transcript-empty">Not transcribed yet. Pick a language and click Transcribe.</p>}
       {layout === "turns" ? (
-        <TurnBlocks blocks={blocks} startOf={(i) => data.segments[i].start_ms} line={segment} />
+        <TurnBlocks blocks={blocks} startOf={(i) => data.segments[i].start_ms} line={segment} head={head} />
       ) : (
         blocks.map((block) => (
           <section key={block.indices[0]} className="reader-block">
             <div className="reader-head">
-              <span className="reader-speaker">{block.speaker}</span>
+              {head(block)}
               <span className="reader-time">{formatMs(block.startMs)}</span>
             </div>
             <p className="reader-text">{block.indices.map(segment)}</p>
@@ -319,22 +331,23 @@ function Reader({
  * Every turn on its own line with its time; the speaker's name once per run of their turns.
  * Used by the reader's "Each turn" view and by the recording in progress.
  */
-export function TurnBlocks({
+export function TurnBlocks<B extends { userId: string; speaker: string; indices: number[] }>({
   blocks,
   startOf,
   line,
+  head = (block) => <SpeakerName block={block} />,
 }: {
-  blocks: { speaker: string; indices: number[] }[];
+  blocks: B[];
   startOf: (i: number) => number;
   line: (i: number) => ReactNode;
+  /** The speaker's name above their turns. */
+  head?: (block: B) => ReactNode;
 }) {
   return (
     <>
       {blocks.map((block) => (
         <section key={block.indices[0]} className="reader-block">
-          <div className="reader-head">
-            <span className="reader-speaker">{block.speaker}</span>
-          </div>
+          <div className="reader-head">{head(block)}</div>
           {block.indices.map((i) => (
             <div key={i} className="reader-turn">
               <span className="reader-time">{formatMs(startOf(i))}</span>
@@ -344,6 +357,18 @@ export function TurnBlocks({
         </section>
       ))}
     </>
+  );
+}
+
+/** A speaker's name; with `menu`, a button that opens it (rename, open the person). */
+function SpeakerName({ block, menu }: { block: { userId: string; speaker: string }; menu?: (userId: string, close: () => void) => ReactNode }) {
+  if (!menu) return <span className="reader-speaker">{block.speaker}</span>;
+  return (
+    <div className="reader-speaker">
+      <Menu label={block.speaker} align="left" title="Rename or open this person">
+        {(close) => menu(block.userId, close)}
+      </Menu>
+    </div>
   );
 }
 
@@ -386,7 +411,7 @@ function Editor(props: TranscriptProps & { setRowRef: (i: number) => (el: HTMLEl
               >
                 {speakers.map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.name}
+                    {props.nameOf(s.id)}
                   </option>
                 ))}
               </select>

@@ -13,9 +13,15 @@ export interface ProjectMeta {
   created_at: number;
   saved: boolean;
   duration_ms: number;
+  /** Names of everyone who spoke, most talk time first. */
   speakers: string[];
-  /** Everyone else in the call when it started. */
+  /** User ids of `speakers`, in the same order. */
+  speaker_ids: string[];
+  /** Names of everyone else in the call. */
   others: string[];
+  /** Everyone in the call except you, by user id, with the name they show under. */
+  people: Record<string, string>;
+  guild_id: string | null;
   transcribed: boolean;
   size_bytes: number;
 }

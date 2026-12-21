@@ -8,6 +8,7 @@
 // - `backend.emit(event, payload)` delivers a backend event to `listen` handlers.
 
 import { mockConvertFileSrc, mockIPC } from "@tauri-apps/api/mocks";
+import { resolveName, type People } from "../people";
 
 export interface Segment {
   start_ms: number;
@@ -28,6 +29,8 @@ export interface SessionState {
   live_mode_enabled?: boolean;
   self_user_id: string | null;
   user_labels?: Record<string, string>;
+  participants?: Record<string, { username?: string | null; global_name?: string | null; nick?: string | null; avatar?: string | null }>;
+  speaker_aliases?: Record<string, string>;
   segments: Segment[];
   transcript_texts: string[];
   live_transcript_texts?: string[];
@@ -98,12 +101,16 @@ export interface FakeBackendOptions {
   engine?: Partial<EngineStatus>;
   /** Extra commands to control (e.g. "list_installed_model_names_command"). */
   control?: string[];
+  /** `people.json`. */
+  people?: People;
 }
 
 export class FakeBackend {
   settings: Record<string, unknown>;
   projects = new Map<string, SessionState>();
   saved = new Map<string, boolean>();
+  /** `people.json`, by user id. */
+  people: People = {};
   installedModels: string[];
   engine: EngineStatus;
   calls: Call[] = [];
@@ -129,6 +136,7 @@ export class FakeBackend {
       this.saved.set(path, opts.saved?.[path] ?? false);
     }
     this.installedModels = [...(opts.installedModels ?? [])];
+    this.people = clone(opts.people ?? {});
     this.engine = { system: false, systemSupported: false, systemDir: null, cpu: true, cuda: false, vulkan: false, nvidia: false, vulkanDriver: true, active: "cpu", available: ["cuda", "vulkan", "cpu"], ...opts.engine };
     this.controlled = new Set([...DEFAULT_CONTROLLED, ...(opts.control ?? [])]);
   }
@@ -261,7 +269,13 @@ export class FakeBackend {
   }
 
   private meta(path: string, s: SessionState) {
-    const speakers = [...new Set(s.segments.map((seg) => seg.speaker_name ?? seg.user_id))];
+    const name = (id: string) => resolveName(id, s, this.people);
+    const talk = new Map<string, number>();
+    for (const seg of s.segments) talk.set(seg.user_id, (talk.get(seg.user_id) ?? 0) + seg.end_ms - seg.start_ms);
+    const speakerIds = [...talk].sort((a, b) => b[1] - a[1]).map(([id]) => id);
+    const othersIds = [...new Set([...Object.keys(s.participants ?? {}), ...Object.keys(s.user_labels ?? {}), ...speakerIds])]
+      .filter((id) => id !== s.self_user_id)
+      .sort();
     const duration = s.segments.reduce((m, seg) => Math.max(m, seg.end_ms), 0);
     return {
       name: s.session_id,
@@ -273,10 +287,11 @@ export class FakeBackend {
       created_at: s.created_at,
       saved: this.saved.get(path) ?? false,
       duration_ms: duration,
-      speakers,
-      others: Object.entries(s.user_labels ?? {})
-        .filter(([id]) => id !== s.self_user_id)
-        .map(([, n]) => n),
+      speakers: speakerIds.map(name),
+      speaker_ids: speakerIds,
+      others: othersIds.map(name).sort(),
+      people: Object.fromEntries(othersIds.map((id) => [id, name(id)])),
+      guild_id: s.guild_id,
       transcribed: s.transcript_texts.some((t) => t?.trim()),
       size_bytes: 1024 * 1024,
     };
@@ -362,6 +377,17 @@ export class FakeBackend {
       }
       case "export_transcript":
         return null;
+
+      // people
+      case "list_people":
+        return clone(this.people);
+      case "set_alias": {
+        const person = { ...(this.people[args.userId] ?? {}) };
+        person.alias = args.alias || null;
+        this.people = { ...this.people, [args.userId]: person };
+        this.emit("people-changed", null);
+        return null;
+      }
 
       // models and engines
       case "list_installed_model_names_command":

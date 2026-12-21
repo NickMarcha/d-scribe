@@ -2,6 +2,8 @@ import { useCallback, useEffect, type HTMLAttributes } from "react";
 import { Workspace, Separator, useWorkspaceRef, type TabNode } from "react-resizable-panels";
 import { RecordingTab, recordingTitle } from "../components/RecordingTab";
 import { LiveRecordingTab } from "../components/LiveRecordingTab";
+import { PersonTab } from "../components/PersonTab";
+import { personName, usePeople } from "../people";
 import { useDoc } from "../recordings/docs";
 import { useRecordings } from "../recordings/list";
 import { placeLabel } from "../components/RecordingsOverview";
@@ -26,6 +28,7 @@ export function Panes() {
     (tab: TabNode<TabRef>) => {
       const r = tab.data;
       if (r.kind === "live") return <LiveRecordingTab />;
+      if (r.kind === "person") return <PersonTab userId={r.userId} />;
       return <RecordingTab path={r.path} />;
     },
     [],
@@ -95,8 +98,11 @@ function TabButton({ tab, tabProps }: { tab: TabNode<TabRef>; tabProps: HTMLAttr
 function useTabLabel(ref: TabRef) {
   const path = ref.kind === "recording" ? ref.path : null;
   const doc = useDoc(path);
-  const meta = useRecordings().find((p) => p.path === path);
+  const recordings = useRecordings();
+  const meta = recordings.find((p) => p.path === path);
+  usePeople();
   if (ref.kind === "live") return "Recording";
+  if (ref.kind === "person") return personName(ref.userId, recordings);
   if (doc) return recordingTitle(doc.state);
   if (meta) return meta.title || placeLabel(meta);
   return "Recording";

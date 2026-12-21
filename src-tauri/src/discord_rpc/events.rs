@@ -56,4 +56,6 @@ pub struct ChannelInfo {
     pub guild_name: Option<String>,
     pub self_user_id: Option<String>,
     pub user_labels: std::collections::HashMap<String, String>,
+    /// Everyone in the channel, by user id, with their Discord names.
+    pub participants: std::collections::HashMap<String, crate::people::Participant>,
 }

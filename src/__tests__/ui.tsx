@@ -13,7 +13,7 @@ export async function renderApp() {
   const user = userEvent.setup();
   render(<App />);
   // The recordings list (or its empty state) shows once the first backend calls are done.
-  await screen.findByRole("heading", { name: "Recordings" });
+  await screen.findByRole("button", { name: "People" });
   return user;
 }
 

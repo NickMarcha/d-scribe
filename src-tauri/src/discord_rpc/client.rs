@@ -543,6 +543,24 @@ mod connection {
         labels
     }
 
+    fn participants(channel: &Value) -> HashMap<String, crate::people::Participant> {
+        let mut out = HashMap::new();
+        for vs in channel.get("voice_states").and_then(|v| v.as_array()).into_iter().flatten() {
+            let user = vs.get("user").unwrap_or(&Value::Null);
+            let Some(uid) = str_field(user, "id") else { continue };
+            out.insert(
+                uid.to_string(),
+                crate::people::Participant {
+                    username: str_field(user, "username").map(String::from),
+                    global_name: str_field(user, "global_name").map(String::from),
+                    nick: str_field(vs, "nick").map(String::from),
+                    avatar: str_field(user, "avatar").map(String::from),
+                },
+            );
+        }
+        out
+    }
+
     type GuildFetchResult = Result<HashMap<String, String>, String>;
 
     /// Tracks the selected voice channel and keeps speaking subscriptions and ChannelInfo in sync.
@@ -613,6 +631,7 @@ mod connection {
                 guild_name,
                 self_user_id: self.self_user_id.clone(),
                 user_labels: user_labels(channel, self.self_user_id.as_deref()),
+                participants: participants(channel),
             });
         }
 
@@ -921,6 +940,9 @@ mod tests {
         assert_eq!(info.user_labels.len(), 3, "everyone in the call, including you");
         assert_eq!(info.user_labels.get("201").map(String::as_str), Some("Alice"));
         assert_eq!(info.user_labels.get("202").map(String::as_str), Some("bob"));
+        let alice = &info.participants["201"];
+        assert_eq!((alice.username.as_deref(), alice.global_name.as_deref()), (Some("alice"), Some("Alice")));
+        assert_eq!(info.participants.len(), 3, "everyone in the call, including you");
 
         fake.apply(Action::Speak { user: "201".into(), seconds: Some(0.05), wav: None });
         assert!(matches!(next_event(&mut rx).await, SpeakingEvent::Start { ref user_id } if user_id == "201"));

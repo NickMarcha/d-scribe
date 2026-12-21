@@ -251,8 +251,13 @@ pub struct ProjectMeta {
     pub duration_ms: u64,
     /// Everyone who spoke, most talk time first.
     pub speakers: Vec<String>,
-    /// Everyone else in the call when it started.
+    /// Everyone else in the call.
     pub others: Vec<String>,
+    /// User ids of `speakers`, in the same order.
+    pub speaker_ids: Vec<String>,
+    /// Everyone in the call or speaking in it except you, by user id, with the name they show under.
+    pub people: HashMap<String, String>,
+    pub guild_id: Option<String>,
     pub transcribed: bool,
     pub size_bytes: u64,
 }
@@ -265,34 +270,54 @@ fn duration_ms(dir: &Path, state: &SessionState) -> u64 {
     from_audio.unwrap_or_else(|| state.segments.iter().map(|s| s.end_ms).max().unwrap_or(0))
 }
 
-fn speakers(state: &SessionState) -> Vec<String> {
-    let mut talk: HashMap<String, u64> = HashMap::new();
+/// User ids of everyone who spoke, most talk time first.
+fn speaker_ids(state: &SessionState) -> Vec<String> {
+    let mut talk: HashMap<&str, u64> = HashMap::new();
     for seg in &state.segments {
-        let name = state
-            .user_labels
-            .get(&seg.user_id)
-            .or(seg.speaker_name.as_ref())
-            .cloned()
-            .unwrap_or_else(|| seg.user_id.clone());
-        *talk.entry(name).or_default() += seg.end_ms.saturating_sub(seg.start_ms);
+        *talk.entry(&seg.user_id).or_default() += seg.end_ms.saturating_sub(seg.start_ms);
     }
-    let mut names: Vec<(String, u64)> = talk.into_iter().collect();
-    names.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    names.into_iter().map(|(n, _)| n).collect()
+    let mut ids: Vec<(&str, u64)> = talk.into_iter().collect();
+    ids.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+    ids.into_iter().map(|(id, _)| id.to_string()).collect()
+}
+
+/// Everyone in the call except you, by user id: the participants (or, in older recordings,
+/// the stored labels) and anyone who spoke.
+fn others_ids(state: &SessionState) -> Vec<String> {
+    let mut ids: Vec<String> = state
+        .participants
+        .keys()
+        .chain(state.user_labels.keys())
+        .chain(state.segments.iter().map(|s| &s.user_id))
+        .filter(|id| Some(id.as_str()) != state.self_user_id.as_deref())
+        .cloned()
+        .collect();
+    ids.sort();
+    ids.dedup();
+    ids
 }
 
 pub fn list_projects_with_meta(app: &tauri::AppHandle) -> Result<Vec<ProjectMeta>, String> {
+    let people = crate::people::load(app);
     let mut projects = Vec::new();
     for path in project_files(app)? {
         let Some(file) = read_project_file(&path) else { continue };
         let dir = folder_of(&path)?;
         let s = file.state;
+        let name = |id: &str| crate::people::display_name(id, &s, &people);
+        let speaker_ids = speaker_ids(&s);
+        let others_ids = others_ids(&s);
+        let mut others: Vec<String> = others_ids.iter().map(|id| name(id)).collect();
+        others.sort();
         projects.push(ProjectMeta {
             name: dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
             path: path.to_string_lossy().into_owned(),
             duration_ms: duration_ms(dir, &s),
-            speakers: speakers(&s),
-            others: others(&s.user_labels, s.self_user_id.as_deref()),
+            speakers: speaker_ids.iter().map(|id| name(id)).collect(),
+            people: others_ids.iter().map(|id| (id.clone(), name(id))).collect(),
+            others,
+            speaker_ids,
+            guild_id: s.guild_id.clone(),
             transcribed: s.transcript_texts.iter().any(|t| !t.trim().is_empty()),
             size_bytes: folder_size(dir),
             title: s.title,

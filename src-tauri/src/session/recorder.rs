@@ -32,6 +32,12 @@ pub struct SessionState {
     pub self_user_id: Option<String>,
     #[serde(default)]
     pub user_labels: std::collections::HashMap<String, String>,
+    /// Everyone in the call, as Discord named them then.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub participants: HashMap<String, crate::people::Participant>,
+    /// Names given in this recording only, by user id.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub speaker_aliases: HashMap<String, String>,
     pub segments: Vec<SessionSegment>,
     pub transcript_texts: Vec<String>,
     pub audio_paths: SessionAudioPaths,
@@ -66,6 +72,7 @@ struct ActiveSession {
     created_at: SystemTime,
     segments: Vec<SessionSegment>,
     user_labels: HashMap<String, String>,
+    participants: HashMap<String, crate::people::Participant>,
     self_user_id: Option<String>,
     guild_name: Option<String>,
     guild_id: Option<String>,
@@ -108,6 +115,7 @@ pub fn start_session(
     channel_type: Option<u8>,
     self_user_id: Option<String>,
     user_labels: HashMap<String, String>,
+    participants: HashMap<String, crate::people::Participant>,
     segment_merge_buffer_ms: u64,
     session_id: String,
 ) {
@@ -116,6 +124,7 @@ pub fn start_session(
         created_at: SystemTime::now(),
         segments: Vec::new(),
         user_labels,
+        participants,
         self_user_id,
         guild_name,
         guild_id,
@@ -128,6 +137,31 @@ pub fn start_session(
         session_id,
     };
     *ACTIVE_SESSION.lock().unwrap() = Some(session);
+}
+
+/// Adds people who joined the recording's channel since it started, or whose Discord names
+/// changed. Returns them, so `people.json` can learn about them too.
+pub fn merge_participants(
+    channel_id: &str,
+    participants: &HashMap<String, crate::people::Participant>,
+    labels: &HashMap<String, String>,
+) -> HashMap<String, crate::people::Participant> {
+    let mut guard = ACTIVE_SESSION.lock().unwrap();
+    let Some(session) = guard.as_mut() else { return HashMap::new() };
+    if session.channel_id.as_deref() != Some(channel_id) {
+        return HashMap::new();
+    }
+    for (id, label) in labels {
+        session.user_labels.entry(id.clone()).or_insert_with(|| label.clone());
+    }
+    let mut changed = HashMap::new();
+    for (id, p) in participants {
+        if session.participants.get(id) != Some(p) {
+            session.participants.insert(id.clone(), p.clone());
+            changed.insert(id.clone(), p.clone());
+        }
+    }
+    changed
 }
 
 /// Flush any pending segments that have exceeded the merge buffer.
@@ -259,6 +293,8 @@ pub fn stop_session(audio_paths: SessionAudioPaths) -> Option<SessionState> {
             channel_type: session.channel_type,
             self_user_id: session.self_user_id,
             user_labels: session.user_labels,
+            participants: session.participants,
+            speaker_aliases: HashMap::new(),
             segments: session.segments,
             transcript_texts: vec![], // Filled by transcription or manual edit
             title: None,

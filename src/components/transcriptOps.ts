@@ -91,15 +91,15 @@ export interface Block {
   indices: number[];
 }
 
-/** Group consecutive segments by the same speaker into reading blocks. */
-export function groupBlocks(segments: Segment[]): Block[] {
+/** Group consecutive segments by the same speaker into reading blocks, named by `nameOf`. */
+export function groupBlocks(segments: Segment[], nameOf: (userId: string) => string = (id) => id): Block[] {
   const blocks: Block[] = [];
   segments.forEach((seg, i) => {
     const last = blocks[blocks.length - 1];
     if (last && last.userId === seg.user_id) {
       last.indices.push(i);
     } else {
-      blocks.push({ userId: seg.user_id, speaker: seg.speaker_name ?? seg.user_id, startMs: seg.start_ms, indices: [i] });
+      blocks.push({ userId: seg.user_id, speaker: nameOf(seg.user_id), startMs: seg.start_ms, indices: [i] });
     }
   });
   return blocks;

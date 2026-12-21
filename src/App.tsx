@@ -26,6 +26,7 @@ import { isRecording, onStopped, stopRecording, useRecorderEvents } from "./reco
 import { closeDoc, flushAll, listenForBackendChanges, setSaveErrorHandler } from "./recordings/docs";
 import { refreshRecordings } from "./recordings/list";
 import { hostJobs, listenForInstalledChanges } from "./installed";
+import { listenForPeople } from "./people";
 import { setStatus, useStatus } from "./status";
 import * as player from "./player";
 import "./App.css";
@@ -50,7 +51,7 @@ function App() {
       const known = new Set(
         (await invoke<{ path: string }[]>("list_projects_with_meta_command").catch(() => [])).map((p) => p.path),
       );
-      await loadWorkspace((ref) => ref.kind === "recording" && known.has(ref.path));
+      await loadWorkspace((ref) => ref.kind === "person" || (ref.kind === "recording" && known.has(ref.path)));
       setReady(true);
     })();
   }, []);
@@ -170,6 +171,8 @@ function useAppEvents() {
     // Downloads asked for in the settings window run here, and both windows hear when they end.
     const offJobs = hostJobs();
     const offInstalled = listenForInstalledChanges();
+    // A new name changes the recordings list too (its names come from the backend).
+    const offPeople = listenForPeople(refreshRecordings);
 
     return () => {
       unlisten.forEach((u) => u.then((fn) => fn()));
@@ -177,6 +180,7 @@ function useAppEvents() {
       offClosed();
       offJobs();
       offInstalled();
+      offPeople();
     };
   }, []);
 }
