@@ -38,7 +38,7 @@ export function LiveRecordingTab() {
         {blocker && <Blocked blocker={blocker} onClose={() => setBlocker(null)} />}
       </div>
       <div className="tab-scroll">
-        <LiveTurns segments={segments} textOf={(seg) => rec.texts[textKey(seg)] ?? ""} transcribing={rec.live.on} />
+        <LiveTurns segments={segments} textOf={(seg) => rec.texts[textKey(seg)]} transcribing={rec.live.on} />
       </div>
     </div>
   );

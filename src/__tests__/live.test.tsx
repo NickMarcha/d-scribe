@@ -31,6 +31,17 @@ describe("transcribe while recording", () => {
     });
     expect(await screen.findByText("Hello there.")).toBeInTheDocument();
 
+    // A turn too short or quiet to transcribe comes back empty: it's done, not waiting.
+    await act(async () => {
+      backend.emit("recording-segment", { start_ms: 4000, end_ms: 4300, user_id: "u5", speaker_name: "Erin" });
+    });
+    expect(await screen.findByText("Waiting for transcription")).toBeInTheDocument();
+    await act(async () => {
+      backend.emit("transcript-segment", { start_ms: 4000, end_ms: 4300, user_id: "u5", text: "" });
+    });
+    expect(await screen.findByText("No words heard")).toBeInTheDocument();
+    expect(screen.queryByText("Waiting for transcription")).not.toBeInTheDocument();
+
     await user.click(screen.getByRole("switch", SWITCH));
     await waitFor(() => expect(backend.callsTo("set_live_transcription")).toHaveLength(2));
     expect(backend.callsTo("set_live_transcription")[1].args.on).toBe(false);

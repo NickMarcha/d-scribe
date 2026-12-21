@@ -11,7 +11,8 @@ export function LiveTurns({
   transcribing,
 }: {
   segments: SessionSegment[];
-  textOf: (seg: SessionSegment) => string;
+  /** The turn's text; "" when transcription heard no words, undefined while it hasn't got there. */
+  textOf: (seg: SessionSegment) => string | undefined;
   /** Transcription is on, so a turn without text is still waiting for it. */
   transcribing: boolean;
 }) {
@@ -24,11 +25,12 @@ export function LiveTurns({
         startOf={(i) => segments[i].start_ms}
         line={(i) => {
           const seg = segments[i];
-          const text = textOf(seg).trim();
-          if (text) return text;
+          const text = textOf(seg);
+          if (text?.trim()) return text.trim();
+          const waiting = transcribing && text === undefined;
           return (
             <span className="reader-seg empty">
-              {transcribing ? "Waiting for transcription" : `${formatMs(seg.end_ms - seg.start_ms)} of speech`}
+              {waiting ? "Waiting for transcription" : text === "" ? "No words heard" : `${formatMs(seg.end_ms - seg.start_ms)} of speech`}
             </span>
           );
         }}
