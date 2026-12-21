@@ -254,7 +254,14 @@ button.active:hover:not(:disabled) {
 }
 
 .app-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-weight: 600;
+}
+
+.app-logo {
+  border-radius: 4px;
 }
 
 .toolbar-right {

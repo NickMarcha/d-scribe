@@ -5,6 +5,7 @@ import { UpdateNotice, type Updater } from "./UpdateNotice";
 import { setAutoRecord, setAutoTranscribe, useAutoRecord, useAutoTranscribe } from "../automation";
 import { toggleSidebar, togglePanel, useWorkspace } from "../workspace/store";
 import { openSettings } from "../navigation";
+import logo from "../assets/logo.png";
 import { resolveName, usePeople } from "../people";
 import type { Participant } from "../types";
 
@@ -41,6 +42,7 @@ export function TopBar({ updater }: { updater: Updater }) {
         <PanelIcon side="left" />
       </button>
       <span className="app-name" data-tauri-drag-region>
+        <img className="app-logo" src={logo} alt="" width={20} height={20} draggable={false} data-tauri-drag-region />
         d-scribe
       </span>
       <div className="toolbar-right" data-tauri-drag-region>
