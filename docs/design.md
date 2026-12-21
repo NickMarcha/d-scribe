@@ -971,6 +971,8 @@ Step 3, events (first part): the client subscribes to `VOICE_STATE_CREATE`, `UPD
 
 Step 3, your mute: `discord_rpc` keeps `self_silenced()` (you are muted, deafened, server-muted or suppressed) current from the same voice states. With `silence_mic_when_muted` on (the default; "Don't record my microphone while I'm muted" in Settings > Recording), the mic track writes each block as zeros while it says yes, so the file keeps its length. Your own turns while muted aren't filtered separately: Discord sends no speaking events for a muted user, and silent audio is skipped by the `SILENCE_RMS` check anyway. `start_recording` now reads its settings (devices, merge buffer, this one) from `settings.json` itself, so auto-record in the backend can call it.
 
+Step 3, auto-record in the backend: `auto_record.rs` as planned, ticking every second (the events keep the member list current, so a 1 s tick is enough without waiting on Discord). `rule_matches` is there too, and the loop reads `auto_record_rules` and `auto_transcribe_rules`. The window learns about automatic recordings from `recording-started` (channel name, and why transcription didn't start if it couldn't) and `recording-stopped` (the saved recording), and asks `recording_in_progress` on load. The 3 s poll in `recorder.ts` is gone.
+
 Different from the plan above, on purpose:
 - The server filter has no icons: a `select` can't show pictures.
 - The People list also shows people who are only in older recordings (from `ProjectMeta.people`), so it isn't empty until the next call.

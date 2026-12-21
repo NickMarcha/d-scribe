@@ -81,6 +81,7 @@ export const DEFAULT_CONTROLLED = [
 ];
 
 const clone = <T,>(v: T): T => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
+const LIVE_OFF = { on: false, starting: false, waiting: 0, behindMs: 0, error: null };
 
 export const RECORDINGS_DIR = "C:\\fake\\d-scribe\\recordings";
 export const MODELS_DIR = "C:\\fake\\d-scribe\\models";
@@ -121,6 +122,8 @@ export class FakeBackend {
   nextRecording: SessionState | null = null;
   /** Turns `stop_recording` reports as not transcribed yet (live transcription was on). */
   nextUntranscribed: { start_ms: number; end_ms: number }[] = [];
+  /** The recording in progress, as `recording_in_progress` reports it. */
+  inProgress: { startedBy: "you" | "auto"; elapsedMs: number; segments: Segment[]; live: object } | null = null;
   /** Path `stop_recording` saves the recording under. */
   autoSavePath: (state: SessionState) => string = (state) => recordingPath(state.session_id);
   /** Per-command overrides; take precedence over the built-in handlers. */
@@ -229,6 +232,28 @@ export class FakeBackend {
     for (const [id, l] of this.listeners) {
       if (l.event === event) internals.runCallback(l.handler, { event, id, payload });
     }
+  }
+
+  /** Auto-record starts a recording (the backend does this on its own). */
+  autoStart(channelName = "general", transcribeError: string | null = null) {
+    this.inProgress = { startedBy: "auto", elapsedMs: 0, segments: [], live: LIVE_OFF };
+    this.emit("recording-started", { channelName, transcribeError });
+  }
+
+  /** Auto-record stops the recording: saved like Stop, then `recording-stopped`. */
+  autoStop() {
+    const stopped = this.stop();
+    if (stopped) this.emit("recording-stopped", stopped);
+  }
+
+  private stop() {
+    this.inProgress = null;
+    if (!this.nextRecording) return null;
+    const state = clone(this.nextRecording);
+    const path = this.autoSavePath(state);
+    this.projects.set(path, clone(state));
+    if (!this.saved.has(path)) this.saved.set(path, false);
+    return { path, state, untranscribed: this.nextUntranscribed };
   }
 
   /** A setting changed in the other window: saved, and the store's change event sent. */
@@ -368,15 +393,12 @@ export class FakeBackend {
         this.saved.delete(args.path);
         return null;
       case "start_recording":
+        this.inProgress = { startedBy: "you", elapsedMs: 0, segments: [], live: LIVE_OFF };
         return null;
-      case "stop_recording": {
-        if (!this.nextRecording) return null;
-        const state = clone(this.nextRecording);
-        const path = this.autoSavePath(state);
-        this.projects.set(path, clone(state));
-        if (!this.saved.has(path)) this.saved.set(path, false);
-        return { path, state, untranscribed: this.nextUntranscribed };
-      }
+      case "stop_recording":
+        return this.stop();
+      case "recording_in_progress":
+        return clone(this.inProgress);
       case "export_transcript":
         return null;
 

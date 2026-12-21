@@ -1,5 +1,6 @@
 mod ai;
 mod audio;
+mod auto_record;
 mod discord_rpc;
 mod export;
 mod live;
@@ -140,6 +141,8 @@ async fn discord_rpc_connection_state() -> Result<serde_json::Value, String> {
 
 static AUDIO_HANDLE: Mutex<Option<AudioCaptureHandle>> = Mutex::new(None);
 static SESSION_AUDIO_PATHS: Mutex<Option<(String, String)>> = Mutex::new(None);
+/// Who started the recording in progress: "you" or "auto".
+static STARTED_BY: Mutex<Option<&'static str>> = Mutex::new(None);
 /// Counts recordings, so the segment tick of a stopped one ends even if another starts.
 static RECORDING_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -159,9 +162,15 @@ fn open_settings_window(app: tauri::AppHandle, section: Option<String>) -> Resul
     tray::open_settings_window(&app, section).map_err(|e| e.to_string())
 }
 
-/// Starts recording the call you're in, with the recording settings from settings.json.
+/// Starts recording the call you're in (the Start button).
 #[tauri::command]
 fn start_recording(app: tauri::AppHandle) -> Result<(), String> {
+    begin_recording(app, "you")
+}
+
+/// Starts recording the call you're in, with the recording settings from settings.json.
+/// `started_by` is "you" or "auto".
+fn begin_recording(app: tauri::AppHandle, started_by: &'static str) -> Result<(), String> {
     if is_recording() {
         return Err("Already recording.".into());
     }
@@ -230,6 +239,7 @@ fn start_recording(app: tauri::AppHandle) -> Result<(), String> {
         },
     );
     *AUDIO_HANDLE.lock().unwrap() = Some(handle);
+    *STARTED_BY.lock().unwrap() = Some(started_by);
     tray::set_recording(&app, true);
     *SESSION_AUDIO_PATHS.lock().unwrap() = Some((
         output_path.to_string_lossy().into_owned(),
@@ -282,6 +292,43 @@ fn set_live_transcription(
 #[tauri::command]
 fn live_transcription_state() -> live::LiveState {
     live::state()
+}
+
+/// The recording in progress, for a window that wasn't listening when it started (d-scribe
+/// starts in the tray, and auto-record may start before the window has loaded).
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InProgress {
+    started_by: &'static str,
+    elapsed_ms: u64,
+    segments: Vec<SessionSegment>,
+    live: live::LiveState,
+}
+
+#[tauri::command]
+fn recording_in_progress() -> Option<InProgress> {
+    if !is_recording() {
+        return None;
+    }
+    Some(InProgress {
+        started_by: STARTED_BY.lock().unwrap().unwrap_or("you"),
+        elapsed_ms: session::elapsed_ms()?,
+        segments: finished_segments(),
+        live: live::state(),
+    })
+}
+
+/// The model and language to transcribe with while recording: the chosen language's smaller
+/// model, or its regular one. Without saved languages, the default English slot (as
+/// `DEFAULT_LANGUAGE_SLOTS` in `types.ts`).
+fn live_model_choice(app: &tauri::AppHandle) -> (String, Option<String>) {
+    let slots = setting_json(app, "language_slots");
+    let selected = setting_str(app, "selected_language_id");
+    let list = slots.as_array().filter(|l| !l.is_empty());
+    let slot = list.and_then(|l| l.iter().find(|s| s["id"] == selected.as_str()).or(l.first()));
+    let Some(slot) = slot else { return ("medium.en".into(), Some("en".into())) };
+    let text = |key: &str| slot[key].as_str().filter(|s| !s.is_empty()).map(String::from);
+    (text("liveModel").or(text("regularModel")).unwrap_or_default(), text("languageCode"))
 }
 
 fn dir_size(dir: &std::path::Path) -> u64 {
@@ -357,6 +404,7 @@ async fn stop_recording(app: tauri::AppHandle) -> Result<Option<StoppedRecording
 }
 
 fn stop_and_save(app: &tauri::AppHandle) -> Result<Option<StoppedRecording>, String> {
+    *STARTED_BY.lock().unwrap() = None;
     let live = live::recording_stopped(app);
     let paths = SESSION_AUDIO_PATHS.lock().unwrap().take();
     tray::set_recording(app, false);
@@ -961,6 +1009,7 @@ pub fn run() {
             paths::ensure_directories(app.handle())?;
             remove_old_engines(&paths::engines_dir(app.handle())?);
             tray::create(app.handle())?;
+            auto_record::spawn(app.handle().clone());
             // The window starts hidden (tauri.conf.json); show it unless started with Windows.
             if !std::env::args().any(|a| a == tray::MINIMIZED_ARG) {
                 tray::show_main_window(app.handle());
@@ -1002,6 +1051,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             exit_app,
+            recording_in_progress,
             open_settings_window,
             run_ai_command,
             get_app_data_dir,

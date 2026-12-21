@@ -110,7 +110,6 @@ export async function setLive(on: boolean): Promise<Blocker | null> {
  */
 export async function stopRecording(): Promise<Stopped | null> {
   setStatus("Stopping...");
-  const slot = recorder.get().slot;
   let stopped: Stopped | null;
   try {
     stopped = await invoke<Stopped | null>("stop_recording");
@@ -119,6 +118,13 @@ export async function stopRecording(): Promise<Stopped | null> {
     return null;
   }
   setStatus("");
+  finished(stopped);
+  return stopped;
+}
+
+/** A recording stopped (by you or by auto-record): tell the screens, then finish its transcript. */
+function finished(stopped: Stopped | null) {
+  const slot = recorder.get().slot;
   if (stopped) stopListeners.forEach((fn) => fn(stopped!));
   recorder.set(IDLE);
   if (stopped && slot && stopped.untranscribed.length > 0) {
@@ -127,16 +133,43 @@ export async function stopRecording(): Promise<Stopped | null> {
       setStatus(`Could not finish the transcript: ${e}`),
     );
   }
-  return stopped;
 }
 
-/** How long you can be alone in the channel before an automatic recording stops. */
-const AUTO_STOP_GRACE_MS = 60_000;
+/** The backend's recording in progress (`recording_in_progress`). */
+interface InProgress {
+  startedBy: "you" | "auto";
+  elapsedMs: number;
+  segments: SessionSegment[];
+  live: LiveState;
+}
+
+/** The language picked in the top bar, read from settings (the same as `useLanguage`). */
+async function selectedSlot(): Promise<LanguageSlot> {
+  const saved = await getSetting<LanguageSlot[]>("language_slots");
+  const slots = saved && saved.length > 0 ? saved : DEFAULT_LANGUAGE_SLOTS;
+  const id = await getSetting<string>("selected_language_id");
+  return slots.find((l) => l.id === id) ?? slots[0];
+}
+
+/** Shows a recording the backend started (auto-record), or one that was running before this window loaded. */
+async function adoptRecording(): Promise<boolean> {
+  const p = await invoke<InProgress | null>("recording_in_progress");
+  if (!p || recorder.get().recording) return false;
+  recorder.set({
+    ...IDLE,
+    recording: true,
+    startedBy: p.startedBy,
+    segments: p.segments,
+    live: p.live,
+    slot: await selectedSlot(),
+    startedAt: Date.now() - p.elapsedMs,
+  });
+  return true;
+}
 
 /**
- * Turns and live texts as they arrive, and auto-record: start when you are in a voice channel with
- * someone else; stop when you leave it or have been alone for AUTO_STOP_GRACE_MS. Only stops
- * recordings it started. After a manual Stop it waits until you leave that channel.
+ * Turns and live texts as they arrive, and recordings the backend starts and stops on its own
+ * (auto-record lives in `auto_record.rs`). On load it picks up a recording already running.
  */
 export function useRecorderEvents() {
   useEffect(() => {
@@ -153,59 +186,23 @@ export function useRecorderEvents() {
         if (!recorder.get().recording) return;
         recorder.set((s) => ({ ...s, live: e.payload }));
       }),
+      listen<{ channelName: string | null; transcribeError: string | null }>("recording-started", async (e) => {
+        if (!(await adoptRecording())) return;
+        const where = e.payload.channelName || "the call";
+        setStatus(
+          e.payload.transcribeError
+            ? `Recording started automatically in ${where}. Not transcribing while recording: ${e.payload.transcribeError}`
+            : `Recording started automatically in ${where}.`,
+        );
+      }),
+      listen<Stopped>("recording-stopped", (e) => {
+        if (!recorder.get().recording) return;
+        finished(e.payload);
+      }),
     ];
+    adoptRecording().catch((e) => console.error("Could not read the recording in progress:", e));
     return () => {
       unlisteners.forEach((u) => u.then((fn) => fn()));
     };
-  }, []);
-
-  useEffect(() => {
-    const auto = { channelId: null as string | null, aloneSince: null as number | null, skipChannelId: null as string | null, busy: false };
-    async function tick() {
-      if (auto.busy) return;
-      auto.busy = true;
-      try {
-        const info = await invoke<{ channel_id: string; channel_name?: string; member_count?: number } | null>("get_channel_info_command");
-        const channelId = info?.channel_id ?? null;
-        const withOthers = (info?.member_count ?? 0) >= 2;
-        const recording = recorder.get().recording;
-        if (auto.skipChannelId && auto.skipChannelId !== channelId) auto.skipChannelId = null;
-
-        if (auto.channelId) {
-          if (!recording) {
-            auto.skipChannelId = auto.channelId;
-            auto.channelId = null;
-          } else if (channelId !== auto.channelId) {
-            auto.channelId = null;
-            await stopRecording();
-          } else if (withOthers) {
-            auto.aloneSince = null;
-          } else if (auto.aloneSince === null) {
-            auto.aloneSince = Date.now();
-          } else if (Date.now() - auto.aloneSince >= AUTO_STOP_GRACE_MS) {
-            auto.channelId = null;
-            await stopRecording();
-          }
-          return;
-        }
-
-        if (recording || !channelId || !withOthers || auto.skipChannelId === channelId) return;
-        if (!(await getSetting<boolean>("auto_record"))) return;
-        const slots = await getSetting<LanguageSlot[]>("language_slots");
-        const languageId = await getSetting<string>("selected_language_id");
-        const slot = slots?.find((l) => l.id === languageId) ?? slots?.[0] ?? DEFAULT_LANGUAGE_SLOTS[0];
-        if (!(await startRecording({ slot, startedBy: "auto" }))) {
-          auto.channelId = channelId;
-          auto.aloneSince = null;
-          setStatus(`Recording started automatically in ${info?.channel_name || "the call"}.`);
-        }
-      } catch (e) {
-        console.error("Auto-record check failed:", e);
-      } finally {
-        auto.busy = false;
-      }
-    }
-    const interval = setInterval(tick, 3000);
-    return () => clearInterval(interval);
   }, []);
 }
