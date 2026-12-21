@@ -523,15 +523,17 @@ mod connection {
         /// State changes of Discord's voice connection, and its ping at most once a minute.
         fn log_connection(&mut self, data: &Value) {
             let state = str_field(data, "state").unwrap_or("?").to_string();
-            let ping = data.get("average_ping").and_then(Value::as_f64);
+            let ping = data.get("average_ping").and_then(Value::as_f64).filter(|p| *p > 0.0);
+            let host = str_field(data, "hostname").filter(|h| !h.is_empty());
             let ping_due = self.ping_logged.is_none_or(|at| at.elapsed() >= PING_LOG_EVERY);
             if self.connection_state.as_deref() != Some(state.as_str()) || (ping_due && ping.is_some()) {
-                info!(
-                    "[discord-rpc] Voice connection {} (server {}, average ping {})",
-                    state,
-                    str_field(data, "hostname").unwrap_or("?"),
-                    ping.map(|p| format!("{p:.0} ms")).unwrap_or_else(|| "?".into())
-                );
+                let details = match (host, ping) {
+                    (Some(h), Some(p)) => format!(" (server {h}, average ping {p:.0} ms)"),
+                    (Some(h), None) => format!(" (server {h})"),
+                    (None, Some(p)) => format!(" (average ping {p:.0} ms)"),
+                    (None, None) => String::new(),
+                };
+                info!("[discord-rpc] Voice connection {state}{details}");
                 self.ping_logged = Some(Instant::now());
             }
             self.connection_state = Some(state);
@@ -599,8 +601,15 @@ mod connection {
     /// Logs Discord's microphone and speakers by name, and keeps the microphone for the check at
     /// recording start (`discord_rpc::discord_input`).
     fn log_voice_settings(settings: &Value) {
+        static LOGGED: std::sync::Mutex<Option<(Option<String>, Option<String>)>> = std::sync::Mutex::new(None);
         let input = device_name(settings, "input");
         let output = device_name(settings, "output");
+        // Discord sends its settings again right after the subscribe; log changes only.
+        let devices = Some((input.clone(), output.clone()));
+        if *LOGGED.lock().unwrap() == devices {
+            return;
+        }
+        *LOGGED.lock().unwrap() = devices;
         info!(
             "[discord-rpc] Discord's microphone: {}, speakers: {}",
             input.as_deref().unwrap_or("?"),
