@@ -325,7 +325,10 @@ mod tests {
         for name in ["others.wav", "you.wav"] {
             let path = dir.join(name);
             let s = samples(&path);
-            assert!(s[..160].iter().all(|&x| x == 1000), "{name} starts with the beep");
+            // Silence pads the file up to the shared clock while the track opens; then the beep.
+            let start = s.iter().position(|&x| x != 0).expect("the beep was written");
+            assert!(start <= 100 * 16, "{name} starts with the beep, not {start} samples of silence");
+            assert!(s[start..start + 160].iter().all(|&x| x == 1000), "{name} has the whole beep");
             assert!(s.len() >= 100 * 16, "{name} is padded to wall-clock time ({} samples)", s.len());
         }
     }
