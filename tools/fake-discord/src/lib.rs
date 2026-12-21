@@ -2,7 +2,8 @@
 //!
 //! It speaks Discord's local RPC protocol (the IPC framing, READY, AUTHORIZE, AUTHENTICATE,
 //! GET_SELECTED_VOICE_CHANNEL, GET_GUILD, SUBSCRIBE/UNSUBSCRIBE to SPEAKING_START/STOP and
-//! VOICE_STATE_CREATE/UPDATE/DELETE, PING)
+//! VOICE_STATE_CREATE/UPDATE/DELETE, VOICE_CHANNEL_SELECT, VOICE_SETTINGS_UPDATE,
+//! VOICE_CONNECTION_STATUS, GET_VOICE_SETTINGS, PING)
 //! and the two HTTP endpoints d-scribe calls (`/oauth2/token` and `/v10/users/@me/guilds`), and
 //! plays a scenario: a call with people joining, leaving and talking.
 //!
@@ -75,6 +76,8 @@ enum Event {
     Speaking { user_id: String, channel_id: String, start: bool },
     /// VOICE_STATE_CREATE, UPDATE or DELETE for someone in `channel_id`.
     VoiceState { evt: &'static str, channel_id: String, data: Value },
+    /// An event without a channel (VOICE_CHANNEL_SELECT, VOICE_CONNECTION_STATUS).
+    Global { evt: &'static str, data: Value },
     Close,
 }
 
@@ -223,11 +226,19 @@ impl FakeDiscord {
         match action {
             Action::Join { channel } => {
                 self.say(format!("You join {} ({})", channel.name.as_deref().unwrap_or("a call"), channel.id));
+                let data = json!({ "channel_id": channel.id, "guild_id": channel.guild_id });
                 self.world.lock().unwrap().channel = Some(channel);
+                let _ = self.events.send(Event::Global { evt: "VOICE_CHANNEL_SELECT", data });
+                let status = json!({ "state": "VOICE_CONNECTED", "hostname": "fake.discord.media", "pings": [], "average_ping": 30.0, "last_ping": 30.0 });
+                let _ = self.events.send(Event::Global { evt: "VOICE_CONNECTION_STATUS", data: status });
             }
             Action::Leave => {
                 self.say("You leave the voice channel");
                 self.world.lock().unwrap().channel = None;
+                let data = json!({ "channel_id": null, "guild_id": null });
+                let _ = self.events.send(Event::Global { evt: "VOICE_CHANNEL_SELECT", data });
+                let status = json!({ "state": "DISCONNECTED", "hostname": null, "pings": [], "average_ping": null, "last_ping": null });
+                let _ = self.events.send(Event::Global { evt: "VOICE_CONNECTION_STATUS", data: status });
             }
             Action::AddMember { member } => {
                 let mut w = self.world.lock().unwrap();
@@ -403,10 +414,21 @@ impl FakeDiscord {
                     None => Err((ERR_INVALID_GUILD, format!("Invalid guild id: {}", id))),
                 }
             }
+            "GET_VOICE_SETTINGS" => Ok(voice_settings()),
             "SUBSCRIBE" | "UNSUBSCRIBE" => {
                 let evt = evt.clone().unwrap_or_default();
                 const CHANNEL_EVENTS: [&str; 5] =
                     ["SPEAKING_START", "SPEAKING_STOP", "VOICE_STATE_CREATE", "VOICE_STATE_UPDATE", "VOICE_STATE_DELETE"];
+                // These take no channel; they're stored with an empty one.
+                const GLOBAL_EVENTS: [&str; 3] = ["VOICE_CHANNEL_SELECT", "VOICE_SETTINGS_UPDATE", "VOICE_CONNECTION_STATUS"];
+                if GLOBAL_EVENTS.contains(&evt.as_str()) {
+                    if cmd == "SUBSCRIBE" {
+                        conn.subscriptions.insert((evt.clone(), String::new()));
+                    } else {
+                        conn.subscriptions.remove(&(evt.clone(), String::new()));
+                    }
+                    return Ok(json!({ "evt": evt }));
+                }
                 if !CHANNEL_EVENTS.contains(&evt.as_str()) {
                     return Err((ERR_UNKNOWN_COMMAND, format!("Unknown event: {}", evt)));
                 }
@@ -506,6 +528,12 @@ impl FakeDiscord {
                     }
                     Ok(Event::VoiceState { evt, channel_id, data }) => {
                         if conn.subscriptions.contains(&(evt.to_string(), channel_id)) {
+                            let payload = json!({ "cmd": "DISPATCH", "evt": evt, "nonce": null, "data": data });
+                            write_frame(&mut writer, OP_FRAME, &payload.to_string()).await.map_err(|e| e.to_string())?;
+                        }
+                    }
+                    Ok(Event::Global { evt, data }) => {
+                        if conn.subscriptions.contains(&(evt.to_string(), String::new())) {
                             let payload = json!({ "cmd": "DISPATCH", "evt": evt, "nonce": null, "data": data });
                             write_frame(&mut writer, OP_FRAME, &payload.to_string()).await.map_err(|e| e.to_string())?;
                         }
@@ -648,6 +676,24 @@ pub const PICTURE: &[u8] = &[
     0x54, 0x78, 0x9C, 0x63, 0xE0, 0x2F, 0xCB, 0xFB, 0x0F, 0x00, 0x03, 0x7E, 0x01, 0xF3, 0xA9, 0xDF, 0x61, 0x70, 0x00, 0x00,
     0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
 ];
+
+/// What GET_VOICE_SETTINGS answers: Discord follows the system's default devices.
+fn voice_settings() -> Value {
+    let side = |kind: &str| {
+        json!({
+            "device_id": "default",
+            "volume": 100,
+            "available_devices": [{ "id": "default", "name": "Default" }, { "id": format!("{kind}-1"), "name": format!("Fake {kind}") }],
+        })
+    };
+    json!({
+        "input": side("microphone"),
+        "output": side("speakers"),
+        "mode": { "type": "VOICE_ACTIVITY", "auto_threshold": true, "threshold": -60, "delay": 20 },
+        "automatic_gain_control": true, "echo_cancellation": true, "noise_suppression": true, "qos": false,
+        "silence_warning": true, "deaf": false, "mute": false,
+    })
+}
 
 fn label(m: &Member) -> &str {
     m.nick.as_deref().unwrap_or(&m.username)

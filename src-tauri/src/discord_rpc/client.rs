@@ -221,6 +221,11 @@ mod connection {
     /// Joins, leaves and mute changes in the channel. A failure here is logged, not fatal:
     /// the channel poll still sees who is there.
     const VOICE_STATE_EVENTS: [&str; 3] = ["VOICE_STATE_CREATE", "VOICE_STATE_UPDATE", "VOICE_STATE_DELETE"];
+    /// Events without a channel: channel switches (read the channel at once instead of at the
+    /// next poll), and Discord's devices and voice connection, logged for bug reports.
+    const GLOBAL_EVENTS: [&str; 3] = ["VOICE_CHANNEL_SELECT", "VOICE_SETTINGS_UPDATE", "VOICE_CONNECTION_STATUS"];
+    /// The voice connection's ping is logged at most this often.
+    const PING_LOG_EVERY: Duration = Duration::from_secs(60);
     const RPC_ERROR_OAUTH2: i64 = 5000;
 
     // ---- Single active connection ----
@@ -335,6 +340,11 @@ mod connection {
         speaking_tx: mpsc::UnboundedSender<SpeakingEvent>,
         /// VOICE_STATE_* events (name, data) waiting for the channel tracker.
         voice_events: Vec<(String, Value)>,
+        /// VOICE_CHANNEL_SELECT arrived: read the selected channel now.
+        channel_selected: bool,
+        /// Last VOICE_CONNECTION_STATUS state, and when the ping was last logged.
+        connection_state: Option<String>,
+        ping_logged: Option<Instant>,
     }
 
     impl Drop for Conn {
@@ -373,6 +383,9 @@ mod connection {
                 reader_task,
                 speaking_tx,
                 voice_events: Vec::new(),
+                channel_selected: false,
+                connection_state: None,
+                ping_logged: None,
             }
         }
 
@@ -459,6 +472,19 @@ mod connection {
                     self.voice_events.push((evt.to_string(), data.clone()));
                     Ok(())
                 }
+                Some("VOICE_CHANNEL_SELECT") => {
+                    debug!("[discord-rpc] VOICE_CHANNEL_SELECT {}", data);
+                    self.channel_selected = true;
+                    Ok(())
+                }
+                Some("VOICE_SETTINGS_UPDATE") => {
+                    log_voice_settings(data);
+                    Ok(())
+                }
+                Some("VOICE_CONNECTION_STATUS") => {
+                    self.log_connection(data);
+                    Ok(())
+                }
                 Some("ERROR") => {
                     let err = RpcError::from_data(data);
                     if str_field(p, "nonce").is_some() {
@@ -494,6 +520,41 @@ mod connection {
             }
         }
 
+        /// State changes of Discord's voice connection, and its ping at most once a minute.
+        fn log_connection(&mut self, data: &Value) {
+            let state = str_field(data, "state").unwrap_or("?").to_string();
+            let ping = data.get("average_ping").and_then(Value::as_f64);
+            let ping_due = self.ping_logged.is_none_or(|at| at.elapsed() >= PING_LOG_EVERY);
+            if self.connection_state.as_deref() != Some(state.as_str()) || (ping_due && ping.is_some()) {
+                info!(
+                    "[discord-rpc] Voice connection {} (server {}, average ping {})",
+                    state,
+                    str_field(data, "hostname").unwrap_or("?"),
+                    ping.map(|p| format!("{p:.0} ms")).unwrap_or_else(|| "?".into())
+                );
+                self.ping_logged = Some(Instant::now());
+            }
+            self.connection_state = Some(state);
+        }
+
+        /// Subscribes to the events that aren't tied to a channel and logs Discord's devices.
+        /// Failures are logged: none of this is needed to record.
+        async fn subscribe_global(&mut self) -> Result<(), RpcError> {
+            for evt in GLOBAL_EVENTS {
+                match self.request("SUBSCRIBE", json!({}), Some(evt)).await {
+                    Err(RpcError::Transport(e)) => return Err(RpcError::Transport(e)),
+                    Err(e) => warn!("[discord-rpc] SUBSCRIBE {} failed: {}", evt, String::from(e)),
+                    Ok(_) => {}
+                }
+            }
+            match self.request("GET_VOICE_SETTINGS", json!({}), None).await {
+                Err(RpcError::Transport(e)) => return Err(RpcError::Transport(e)),
+                Err(e) => warn!("[discord-rpc] GET_VOICE_SETTINGS failed: {}", String::from(e)),
+                Ok(data) => log_voice_settings(&data),
+            }
+            Ok(())
+        }
+
         /// (UN)SUBSCRIBE to the channel's speaking and voice-state events.
         async fn set_channel_subscriptions(
             &mut self,
@@ -520,6 +581,32 @@ mod connection {
             }
             Ok(())
         }
+    }
+
+    /// The name of the device Discord uses for `input` or `output` in a voice settings object.
+    fn device_name(settings: &Value, which: &str) -> Option<String> {
+        let side = settings.get(which)?;
+        let id = str_field(side, "device_id")?;
+        let name = side
+            .get("available_devices")
+            .and_then(Value::as_array)
+            .and_then(|list| list.iter().find(|d| str_field(d, "id") == Some(id)))
+            .and_then(|d| str_field(d, "name"))
+            .unwrap_or(id);
+        Some(name.to_string())
+    }
+
+    /// Logs Discord's microphone and speakers by name, and keeps the microphone for the check at
+    /// recording start (`discord_rpc::discord_input`).
+    fn log_voice_settings(settings: &Value) {
+        let input = device_name(settings, "input");
+        let output = device_name(settings, "output");
+        info!(
+            "[discord-rpc] Discord's microphone: {}, speakers: {}",
+            input.as_deref().unwrap_or("?"),
+            output.as_deref().unwrap_or("?")
+        );
+        crate::discord_rpc::set_discord_input(input);
     }
 
     async fn fetch_user_guilds(access_token: &str) -> Result<HashMap<String, String>, String> {
@@ -842,6 +929,13 @@ mod connection {
                     }
                 }
                 self.apply_voice_events(conn);
+                if std::mem::take(&mut conn.channel_selected) {
+                    match self.poll_selected_channel(conn).await {
+                        Ok(()) => {}
+                        Err(RpcError::Transport(e)) => return Err(e),
+                        Err(e) => warn!("[discord-rpc] Reading the new channel failed: {}", String::from(e)),
+                    }
+                }
             }
         }
     }
@@ -905,6 +999,9 @@ mod connection {
             .and_then(|u| str_field(u, "id"))
             .map(String::from);
 
+        conn.subscribe_global()
+            .await
+            .map_err(|e| format!("Could not subscribe to Discord's events: {}", String::from(e)))?;
         let mut tracker = ChannelTracker::new(generation, self_user_id, access_token);
         tracker
             .poll_selected_channel(conn)
@@ -1017,6 +1114,7 @@ mod tests {
         assert_eq!((alice.username.as_deref(), alice.global_name.as_deref()), (Some("alice"), Some("Alice")));
         assert_eq!(info.participants.len(), 3, "everyone in the call, including you");
         assert_eq!(alice.avatar.as_deref(), Some("a1b2"));
+        assert_eq!(crate::discord_rpc::discord_input().as_deref(), Some("Default"), "Discord's microphone, for the log");
 
         fake.apply(Action::Speak { user: "201".into(), seconds: Some(0.05), wav: None });
         assert!(matches!(next_event(&mut rx).await, SpeakingEvent::Start { ref user_id } if user_id == "201"));
@@ -1063,10 +1161,14 @@ mod tests {
 
         let commands = fake.commands();
         assert_eq!(
-            commands[..9],
+            commands[..13],
             [
                 "AUTHORIZE",
                 "AUTHENTICATE",
+                "SUBSCRIBE VOICE_CHANNEL_SELECT",
+                "SUBSCRIBE VOICE_SETTINGS_UPDATE",
+                "SUBSCRIBE VOICE_CONNECTION_STATUS",
+                "GET_VOICE_SETTINGS",
                 "GET_SELECTED_VOICE_CHANNEL",
                 "GET_GUILD",
                 "SUBSCRIBE VOICE_STATE_CREATE",

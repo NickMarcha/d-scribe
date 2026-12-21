@@ -17,6 +17,20 @@ use lazy_static::lazy_static;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
+lazy_static! {
+    /// The microphone Discord uses, by name, from its voice settings.
+    static ref DISCORD_INPUT: Mutex<Option<String>> = Mutex::new(None);
+}
+
+pub fn set_discord_input(name: Option<String>) {
+    *DISCORD_INPUT.lock().unwrap() = name;
+}
+
+/// The microphone Discord uses, by name ("Default" when it follows the system), if known.
+pub fn discord_input() -> Option<String> {
+    DISCORD_INPUT.lock().unwrap().clone()
+}
+
 /// You are muted or deafened in the channel, so your voice doesn't reach the call.
 static SELF_SILENCED: AtomicBool = AtomicBool::new(false);
 

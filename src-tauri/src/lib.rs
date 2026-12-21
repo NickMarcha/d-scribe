@@ -162,6 +162,25 @@ fn open_settings_window(app: tauri::AppHandle, section: Option<String>) -> Resul
     tray::open_settings_window(&app, section).map_err(|e| e.to_string())
 }
 
+/// Logs a warning when Discord uses another microphone than the one d-scribe records, which
+/// would leave your voice out of your track. Names are compared loosely ("Default" is the
+/// system's default input): this is for reading bug reports, not a check that blocks anything.
+fn warn_if_mic_differs(chosen: &str) {
+    let Some(discord) = discord_rpc::discord_input() else { return };
+    let Ok(devices) = audio::list_audio_devices() else { return };
+    let name_of = |id: &str| devices.inputs.iter().find(|d| d.id == id).map(|d| d.name.clone());
+    let default = devices.default_input.clone();
+    let ours = if chosen.is_empty() { default.clone() } else { name_of(chosen) };
+    let theirs = if discord.eq_ignore_ascii_case("default") { default } else { Some(discord.clone()) };
+    let (Some(ours), Some(theirs)) = (ours, theirs) else { return };
+    let (a, b) = (ours.to_lowercase(), theirs.to_lowercase());
+    if a.contains(&b) || b.contains(&a) {
+        log::info!("[recording] Recording the microphone Discord uses: {ours}");
+    } else {
+        log::warn!("[recording] Discord uses the microphone {theirs}, but d-scribe records {ours}; your track may miss your voice");
+    }
+}
+
 /// Starts recording the call you're in (the Start button). Returns why transcription didn't
 /// start with it, if it should have.
 #[tauri::command]
@@ -250,6 +269,8 @@ fn begin_recording(app: tauri::AppHandle, started_by: &'static str) -> Result<Op
         mic_path.to_string_lossy().into_owned(),
     ));
     spawn_segment_tick(app.clone());
+    let chosen_mic = setting_str(&app, "mic_device_id");
+    std::thread::spawn(move || warn_if_mic_differs(&chosen_mic));
 
     let transcribe = setting_json(&app, "transcribe_while_recording").as_bool().unwrap_or(false)
         && auto_record::rule_matches(&auto_record::rules(&app, "auto_transcribe_rules"), &call);

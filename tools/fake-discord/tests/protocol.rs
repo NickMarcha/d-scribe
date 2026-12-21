@@ -227,6 +227,28 @@ async fn joins_leaves_and_mutes_reach_subscribers_as_voice_states() {
 }
 
 #[tokio::test]
+async fn channel_switches_devices_and_the_voice_connection_need_no_channel() {
+    let fake = FakeDiscord::new(Scenario::default());
+    let (mut c, _) = Client::connect(&fake).await;
+    login(&fake, &mut c).await;
+    let settings = c.request("GET_VOICE_SETTINGS", json!({}), None).await["data"].clone();
+    assert_eq!(settings["input"]["device_id"], "default");
+    assert_eq!(settings["input"]["available_devices"][0]["name"], "Default");
+    for evt in ["VOICE_CHANNEL_SELECT", "VOICE_SETTINGS_UPDATE", "VOICE_CONNECTION_STATUS"] {
+        assert_eq!(c.request("SUBSCRIBE", json!({}), Some(evt)).await["data"]["evt"], evt);
+    }
+
+    fake.apply(Action::Join { channel: channel() });
+    let select = c.next().await;
+    assert_eq!((select["evt"].as_str(), select["data"]["channel_id"].as_str()), (Some("VOICE_CHANNEL_SELECT"), Some("301")));
+    let status = c.next().await;
+    assert_eq!((status["evt"].as_str(), status["data"]["state"].as_str()), (Some("VOICE_CONNECTION_STATUS"), Some("VOICE_CONNECTED")));
+    fake.apply(Action::Leave);
+    let select = c.next().await;
+    assert_eq!(select["data"]["channel_id"], Value::Null);
+}
+
+#[tokio::test]
 async fn close_ends_every_connection() {
     let fake = FakeDiscord::new(Scenario::default());
     let (mut c, _) = Client::connect(&fake).await;
