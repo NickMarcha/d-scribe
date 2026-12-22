@@ -3,6 +3,7 @@
 mod client;
 mod events;
 pub mod fake;
+mod reconnect;
 mod token_store;
 
 mod ipc;
@@ -10,6 +11,7 @@ mod ipc;
 pub use token_store::{load_tokens, save_tokens, DiscordTokens};
 
 pub use client::DiscordRpcClient;
+pub use reconnect::Retry;
 pub use ipc::discord_running;
 pub use events::{ChannelInfo, SpeakingEvent};
 

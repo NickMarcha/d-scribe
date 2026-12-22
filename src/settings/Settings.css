@@ -389,20 +389,17 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  font-size: 13px;
+  color: var(--text-muted);
 }
 
-.level-result {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  font-family: var(--font-mono);
-  color: var(--text-muted);
-  white-space: nowrap;
+.level-test button {
+  flex: none;
 }
 
 .level-track {
-  width: 80px;
+  flex: none;
+  width: 120px;
   height: 6px;
   background: var(--border);
   border-radius: 3px;
@@ -410,13 +407,17 @@
 }
 
 .level-fill {
+  transition: width 100ms linear;
   display: block;
   height: 100%;
   background: var(--accent);
 }
 
+.level-ok {
+  color: var(--success);
+}
+
 .level-error {
-  font-size: 13px;
   color: var(--danger);
 }
 

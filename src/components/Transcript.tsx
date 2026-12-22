@@ -39,6 +39,8 @@ interface TranscriptProps {
   avatarOf?: (userId: string) => string | null;
   /** Joins, leaves and mutes, shown as lines between the blocks. */
   events?: CallEvent[];
+  /** You: your own mutes are shown from a few seconds on, since your microphone is left out then. */
+  selfId?: string | null;
   onSeek: (index: number) => void;
   /** `coalesceKey` groups consecutive edits (typing in one segment) into one undo step. */
   onEdit: (next: TranscriptData, coalesceKey?: string) => void;
@@ -256,6 +258,7 @@ export function Transcript(props: TranscriptProps) {
             speakerMenu={props.speakerMenu}
             avatarOf={props.avatarOf}
             events={props.events}
+            selfId={props.selfId}
             lineMenu={lineMenu}
           />
         ) : (
@@ -350,6 +353,7 @@ function Reader({
   speakerMenu,
   avatarOf,
   events,
+  selfId,
   lineMenu,
 }: {
   data: TranscriptData;
@@ -364,6 +368,7 @@ function Reader({
   speakerMenu?: (userId: string, close: () => void) => ReactNode;
   avatarOf?: (userId: string) => string | null;
   events?: CallEvent[];
+  selfId?: string | null;
   /** Right-click on a line. */
   lineMenu: (i: number, close: () => void) => ReactNode;
 }) {
@@ -387,8 +392,8 @@ function Reader({
   }, [data.segments, data.texts, hasText, layout, nameOf]);
   const placed = useMemo(() => {
     const endMs = Math.max(0, ...data.segments.map((s) => s.end_ms));
-    return placeNotes(blocks, callNotes(events ?? [], nameOf, endMs), (i) => data.segments[i].start_ms);
-  }, [blocks, events, nameOf, data.segments]);
+    return placeNotes(blocks, callNotes(events ?? [], nameOf, endMs, selfId), (i) => data.segments[i].start_ms);
+  }, [blocks, events, nameOf, data.segments, selfId]);
   const head = (block: { userId: string; speaker: string }) => <SpeakerName block={block} menu={speakerMenu} avatar={avatarOf?.(block.userId)} />;
 
   const segment = (i: number) => {

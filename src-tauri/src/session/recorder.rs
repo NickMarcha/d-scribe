@@ -386,6 +386,18 @@ pub fn record_speaking_event(is_start: bool, user_id: String) {
     }
 }
 
+/// Ends every turn still open: the connection to Discord is gone, so its "stopped speaking" will
+/// never come, and the turn would run to the end of the recording.
+pub fn end_open_turns() {
+    let open: Vec<String> = match ACTIVE_SESSION.lock().unwrap().as_ref() {
+        Some(session) => session.open_segments.keys().cloned().collect(),
+        None => return,
+    };
+    for user_id in open {
+        record_speaking_event(false, user_id);
+    }
+}
+
 /// Stop the session and return the state for persistence.
 pub fn stop_session(audio_paths: SessionAudioPaths) -> Option<SessionState> {
     let mut guard = ACTIVE_SESSION.lock().unwrap();
@@ -461,6 +473,22 @@ mod tests {
         );
         assert!(events.iter().all(|e| e.at_ms == 500));
         assert!(voice_changes(&after, &after, 900).is_empty());
+    }
+
+    // The only test that uses the global session.
+    #[test]
+    fn a_dropped_connection_ends_open_turns() {
+        end_open_turns();
+        let started = Instant::now() - std::time::Duration::from_secs(10);
+        let none = HashMap::new;
+        start_session(started, None, None, None, None, None, None, HashMap::new(), none(), HashMap::new(), 1000, "test".into());
+        record_speaking_event(true, "201".into());
+        end_open_turns();
+        // The recording goes on for a while without Discord.
+        ACTIVE_SESSION.lock().unwrap().as_mut().unwrap().started -= std::time::Duration::from_secs(60);
+        let state = stop_session(SessionAudioPaths::default()).unwrap();
+        assert_eq!(state.segments.len(), 1);
+        assert!(state.segments[0].end_ms < 15_000, "ended when the connection dropped: {}", state.segments[0].end_ms);
     }
 
     #[test]

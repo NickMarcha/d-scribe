@@ -50,6 +50,17 @@ describe("transcribe while recording", () => {
     expect(screen.getByRole("switch", SWITCH)).not.toBeChecked();
   });
 
+  it("says when your microphone is left out because you're muted", async () => {
+    const backend = defaultBackend();
+    await startRecording(backend);
+    expect(screen.queryByText("mic off")).not.toBeInTheDocument();
+    await act(async () => backend.emit("mic-silenced", true));
+    expect(await screen.findByText(/muted in Discord, so your microphone isn't being recorded/)).toBeInTheDocument();
+    expect(screen.getByText("mic off")).toBeInTheDocument();
+    await act(async () => backend.emit("mic-silenced", false));
+    await waitFor(() => expect(screen.queryByText("mic off")).not.toBeInTheDocument());
+  });
+
   it("shows each turn with its own time, even from one speaker", async () => {
     const backend = defaultBackend();
     await startRecording(backend);
@@ -113,6 +124,14 @@ describe("transcribe while recording", () => {
     await user.click(screen.getByRole("button", { name: "Stop recording" }));
     await waitFor(() => expect(backend.callsTo("stop_recording")).toHaveLength(1));
     expect(backend.callsTo("transcribe_recording")).toHaveLength(0);
+  });
+
+  it("the Discord status opens the Discord settings while disconnected", async () => {
+    const backend = defaultBackend();
+    backend.discordRunning = true;
+    const user = await renderApp();
+    await user.click(await screen.findByRole("button", { name: "Discord: disconnected" }));
+    expect(backend.callsTo("open_settings_window")[0].args).toEqual({ section: "discord" });
   });
 
   it("Start says when Discord isn't connected and links to Settings", async () => {

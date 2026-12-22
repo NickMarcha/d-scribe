@@ -282,6 +282,7 @@ function OpenRecording({ path, state, canUndo, canRedo }: { path: string; state:
         nameOf={names}
         avatarOf={(id) => avatarHash(id, state)}
         events={state.events}
+        selfId={state.self_user_id}
         speakerMenu={(userId, close) => <SpeakerPopover path={path} rec={state} userId={userId} close={close} />}
         onSeek={seekToSegment}
         onEdit={(next, key) => edit(path, next, key)}

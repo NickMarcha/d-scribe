@@ -28,6 +28,11 @@ export function RecorderCard() {
             ●
           </span>{" "}
           Recording <span className="recorder-card-time">{formatMs(now - rec.startedAt)}</span>
+          {rec.micSilenced && (
+            <span className="recorder-card-time" title="You're muted in Discord, so your microphone isn't being recorded">
+              mic off
+            </span>
+          )}
         </button>
         <button type="button" className="stop-btn" onClick={stopRecording}>
           Stop

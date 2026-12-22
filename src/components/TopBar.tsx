@@ -147,11 +147,19 @@ function DiscordStatus() {
           : state === "Idle"
             ? "Connected to Discord, not in a voice channel"
             : running
-              ? "Not connected. Connect in Settings."
-              : "Start Discord to connect."
+              ? "Not connected. Click to connect in Settings."
+              : "Discord isn't running. d-scribe connects when you start it. Click for the Discord settings."
       }
     >
-      Discord: {state === "InVoice" ? "in voice" : state === "Idle" ? "idle" : running ? "disconnected" : "not running"}
+      {state === "InVoice" ? (
+        "Discord: in voice"
+      ) : state === "Idle" ? (
+        "Discord: idle"
+      ) : (
+        <button type="button" className="link-button" onClick={() => openSettings("discord")}>
+          Discord: {running ? "disconnected" : "not running"}
+        </button>
+      )}
       {state === "InVoice" && rows.length > 0 && (
         <div className="discord-status-details">
           {rows.map(([key, value]) => (

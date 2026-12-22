@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { setSetting, useSetting } from "../settingsStore";
 
 interface AudioDevice {
@@ -14,7 +14,16 @@ interface AudioDevices {
   default_output: string | null;
 }
 
-type TestState = { running: boolean; level: number | null; error: string };
+type TestState =
+  | { step: "idle" }
+  /** `level` is what it hears right now. */
+  | { step: "listening"; level: number }
+  /** `level` is the loudest it heard. */
+  | { step: "done"; level: number }
+  | { step: "failed"; error: string };
+
+/** Under this, a source counts as silent. */
+const HEARD = 0.01;
 
 /** Picks the microphone and the source for the other participants. Saves on change. */
 export function AudioSettings() {
@@ -61,7 +70,7 @@ export function AudioSettings() {
           <LevelTest mic deviceId={micId} />
         </div>
         <span className="field-hint">
-          Pick the same microphone you use in Discord. Click Test and talk: the bar should move.
+          Pick the same microphone you use in Discord. Click Test and say something: the bar moves while d-scribe hears you.
         </span>
       </div>
       <div className="form-group">
@@ -97,34 +106,52 @@ export function AudioSettings() {
   );
 }
 
+/** Listens for a few seconds with a bar that follows the sound, then says whether it heard anything. */
 function LevelTest({ mic, deviceId }: { mic: boolean; deviceId: string }) {
-  const [state, setState] = useState<TestState>({ running: false, level: null, error: "" });
+  const [state, setState] = useState<TestState>({ step: "idle" });
+  // The result is about the device it was tested on.
+  useEffect(() => setState({ step: "idle" }), [deviceId]);
 
   async function run() {
-    setState({ running: true, level: null, error: "" });
+    setState({ step: "listening", level: 0 });
+    const onLevel = new Channel<number>();
+    onLevel.onmessage = (level) => setState((s) => (s.step === "listening" ? { step: "listening", level } : s));
     try {
-      const level = await invoke<number>("measure_audio_level_command", { mic, deviceId: deviceId || null });
-      setState({ running: false, level, error: "" });
+      const level = await invoke<number>("measure_audio_level_command", { mic, deviceId: deviceId || null, onLevel });
+      setState({ step: "done", level });
     } catch (e) {
-      setState({ running: false, level: null, error: String(e) });
+      setState({ step: "failed", error: String(e) });
     }
   }
 
-  const pct = state.level == null ? 0 : Math.min(100, Math.round(state.level * 100));
   return (
     <div className="level-test">
-      <button type="button" onClick={run} disabled={state.running}>
-        {state.running ? (mic ? "Talk now..." : "Listening...") : "Test"}
+      <button type="button" onClick={run} disabled={state.step === "listening"}>
+        {state.step === "listening" ? "Listening..." : state.step === "idle" ? "Test" : "Test again"}
       </button>
-      {state.level != null && (
-        <span className="level-result">
+      {state.step === "listening" && (
+        <>
           <span className="level-track">
-            <span className="level-fill" style={{ width: `${pct}%` }} />
+            <span className="level-fill" style={{ width: `${barWidth(state.level)}%` }} />
           </span>
-          {pct >= 1 ? `Peak ${pct}%` : mic ? "Nothing heard" : "Nothing heard. Test while someone talks in Discord."}
-        </span>
+          <span>{mic ? "Say something" : "Have someone talk in Discord"}</span>
+        </>
       )}
-      {state.error && <span className="level-error">{state.error}</span>}
+      {state.step === "done" &&
+        (state.level >= HEARD ? (
+          <span className="level-ok">{mic ? "Works, d-scribe can hear you." : "Works, d-scribe can hear this."}</span>
+        ) : (
+          <span className="level-error">
+            {mic ? "Heard nothing. Check that this is the right microphone and that it isn't muted." : "Heard nothing. Try again while someone is talking."}
+          </span>
+        ))}
+      {state.step === "failed" && <span className="level-error">{state.error}</span>}
     </div>
   );
+}
+
+/** Loudness is heard on a log scale: -60 dB is empty and 0 dB full, so normal talking fills most of the bar. */
+function barWidth(level: number) {
+  if (level <= 0) return 0;
+  return Math.max(0, Math.min(100, Math.round(((20 * Math.log10(level) + 60) / 60) * 100)));
 }

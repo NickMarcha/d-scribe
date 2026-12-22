@@ -4,6 +4,11 @@ import { describe, expect, it } from "vitest";
 import { defaultBackend } from "./fakeBackend";
 import { act, openRecording, renderApp, screen, waitFor } from "./ui";
 
+/** jsdom lays everything out at zero size, so any click also lands on a panel divider and focuses it. */
+function leaveDivider() {
+  (document.activeElement as HTMLElement | null)?.blur();
+}
+
 describe("player", () => {
   it("speed is kept, and Shift+> and Shift+< step through the speeds", async () => {
     const backend = defaultBackend();
@@ -37,11 +42,13 @@ describe("player", () => {
     defaultBackend();
     const user = await renderApp();
     await openRecording(user, /Alpha server/);
+    leaveDivider();
     await user.keyboard("{ArrowRight}{ArrowRight}");
     expect(screen.getByText(/^0:10 \//)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Ahead 10 seconds" }));
     expect(screen.getByText(/^0:20 \//)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Back 10 seconds" }));
+    leaveDivider();
     await user.keyboard("{ArrowLeft}");
     expect(screen.getByText(/^0:05 \//)).toBeInTheDocument();
   });

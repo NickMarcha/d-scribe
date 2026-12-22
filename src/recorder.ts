@@ -35,6 +35,8 @@ export interface RecorderState {
   startedAt: number;
   /** Where it is, for putting the place on a rules list. */
   place: Place | null;
+  /** You're muted in Discord, so your microphone is being left out. */
+  micSilenced: boolean;
 }
 
 /** The backend's `session::Place`. */
@@ -48,7 +50,7 @@ export interface Place {
 }
 
 const OFF: LiveState = { on: false, starting: false, waiting: 0, behindMs: 0, error: null };
-const IDLE: RecorderState = { recording: false, startedBy: null, segments: [], texts: {}, live: OFF, slot: null, startedAt: 0, place: null };
+const IDLE: RecorderState = { recording: false, startedBy: null, segments: [], texts: {}, live: OFF, slot: null, startedAt: 0, place: null, micSilenced: false };
 
 const recorder = createStore<RecorderState>(IDLE);
 export const useRecorder = recorder.use;
@@ -151,6 +153,7 @@ interface InProgress {
   segments: SessionSegment[];
   live: LiveState;
   place: Place | null;
+  micSilenced: boolean;
 }
 
 /** The language picked in the top bar, read from settings (the same as `useLanguage`). */
@@ -174,6 +177,7 @@ async function adoptRecording(): Promise<boolean> {
     slot: await selectedSlot(),
     startedAt: Date.now() - p.elapsedMs,
     place: p.place,
+    micSilenced: p.micSilenced,
   });
   return true;
 }
@@ -196,6 +200,10 @@ export function useRecorderEvents() {
       listen<LiveState>("live-transcription-state", (e) => {
         if (!recorder.get().recording) return;
         recorder.set((s) => ({ ...s, live: e.payload }));
+      }),
+      listen<boolean>("mic-silenced", (e) => {
+        if (!recorder.get().recording) return;
+        recorder.set((s) => ({ ...s, micSilenced: e.payload }));
       }),
       listen<{ channelName: string | null; transcribeError: string | null }>("recording-started", async (e) => {
         if (!(await adoptRecording())) return;

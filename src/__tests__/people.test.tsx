@@ -169,6 +169,9 @@ describe("call events", () => {
           events: [
             { at_ms: 1000, user_id: "u1", kind: "voice", self_mute: true },
             { at_ms: 2000, user_id: "u1", kind: "voice" },
+            // Alice is you: your own shorter mutes show, since your microphone is left out.
+            { at_ms: 40000, user_id: "u1", kind: "voice", self_mute: true },
+            { at_ms: 45000, user_id: "u1", kind: "voice" },
             { at_ms: 10500, user_id: "u2", kind: "voice", self_mute: true },
             { at_ms: 20000, user_id: "u3", kind: "join" },
             { at_ms: 32000, user_id: "u3", kind: "leave" },
@@ -181,9 +184,9 @@ describe("call events", () => {
     await openRecording(user, /Alpha server/);
     const notes = [...document.querySelectorAll(".reader-note")].map((n) => n.textContent);
     // Alice's one-second mute is left out; Dan left during Alice's last turn, so that comes last.
-    expect(notes).toEqual(["Bob muted, 0:10 to 1:20", "Dan joined, 0:20", "Dan left, 0:32"]);
+    expect(notes).toEqual(["Bob muted, 0:10 to 1:20", "Dan joined, 0:20", "Dan left, 0:32", "Alice muted, 0:40 to 0:45"]);
     // The lines sit between Bob's turn and Alice's next one.
     const order = [...document.querySelectorAll(".reader-note, .reader-turn .reader-time")].map((n) => n.textContent);
-    expect(order).toEqual(["0:00", "0:06", "Bob muted, 0:10 to 1:20", "Dan joined, 0:20", "0:30", "Dan left, 0:32"]);
+    expect(order).toEqual(["0:00", "0:06", "Bob muted, 0:10 to 1:20", "Dan joined, 0:20", "0:30", "Dan left, 0:32", "Alice muted, 0:40 to 0:45"]);
   });
 });

@@ -9,21 +9,28 @@ export interface CallNote {
 
 /** Muted stretches shorter than this are left out. */
 export const MIN_MUTE_MS = 60_000;
+/** The same for your own: your microphone isn't recorded then, so shorter ones matter too. */
+export const MIN_OWN_MUTE_MS = 3_000;
 
 const silenced = (e: CallEvent) => !!(e.self_mute || e.self_deaf || e.mute || e.deaf);
 
 /**
  * The lines to show for a recording's events, in time order. `endMs` closes a stretch that was
- * still muted when the recording stopped.
+ * still muted when the recording stopped. `selfId` is you.
  */
-export function callNotes(events: CallEvent[], nameOf: (userId: string) => string, endMs: number): CallNote[] {
+export function callNotes(
+  events: CallEvent[],
+  nameOf: (userId: string) => string,
+  endMs: number,
+  selfId?: string | null,
+): CallNote[] {
   const notes: CallNote[] = [];
   const mutedSince = new Map<string, number>();
   const closeMute = (userId: string, untilMs: number) => {
     const since = mutedSince.get(userId);
     if (since === undefined) return;
     mutedSince.delete(userId);
-    if (untilMs - since >= MIN_MUTE_MS)
+    if (untilMs - since >= (userId === selfId ? MIN_OWN_MUTE_MS : MIN_MUTE_MS))
       notes.push({ atMs: since, text: `${nameOf(userId)} muted, ${formatMs(since)} to ${formatMs(untilMs)}` });
   };
   for (const e of [...events].sort((a, b) => a.at_ms - b.at_ms)) {

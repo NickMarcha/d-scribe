@@ -63,7 +63,7 @@ fn get_models_dir(app: tauri::AppHandle) -> Result<String, String> {
 }
 
 /// Forward speaking events from the Discord connection to the recorder. Ends when the
-/// connection is dropped (its sender goes away).
+/// connection is dropped (its sender goes away), which also ends the turns still open.
 fn spawn_speaking_forwarder(mut rx: mpsc::UnboundedReceiver<discord_rpc::SpeakingEvent>) {
     tokio::spawn(async move {
         while let Some(evt) = rx.recv().await {
@@ -76,7 +76,31 @@ fn spawn_speaking_forwarder(mut rx: mpsc::UnboundedReceiver<discord_rpc::Speakin
                 }
             }
         }
+        session::end_open_turns();
     });
+}
+
+/// How many times you are connecting from Settings right now (Discord may be showing its popup).
+/// Reconnecting stays out of the way, since a new connection replaces the one before it.
+static CONNECTING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+struct Connecting;
+
+impl Connecting {
+    fn begin() -> Self {
+        CONNECTING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Connecting
+    }
+}
+
+impl Drop for Connecting {
+    fn drop(&mut self) {
+        CONNECTING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+fn discord_busy() -> bool {
+    is_rpc_connected() || CONNECTING.load(std::sync::atomic::Ordering::SeqCst) > 0
 }
 
 #[tauri::command]
@@ -84,6 +108,7 @@ async fn discord_rpc_connect(
     app: tauri::AppHandle,
     client_id: String,
 ) -> Result<(), String> {
+    let _connecting = Connecting::begin();
     let client = DiscordRpcClient::new(client_id.clone());
     let (tx, rx) = mpsc::unbounded_channel();
     spawn_speaking_forwarder(rx);
@@ -101,9 +126,41 @@ async fn discord_rpc_connect(
     Ok(())
 }
 
-#[tauri::command]
-async fn discord_rpc_auto_reconnect(app: tauri::AppHandle) -> Result<bool, String> {
-    let path = discord_tokens_path(&app)?;
+/// How often to look at whether Discord needs connecting to.
+const RECONNECT_TICK: std::time::Duration = std::time::Duration::from_secs(2);
+/// A Discord that is still starting may accept the connection and not answer.
+const RECONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Keeps d-scribe connected with the saved login for the life of the app: at startup, when
+/// Discord is started or restarted, and after the connection drops.
+fn spawn_discord_reconnect(app: tauri::AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut retry = discord_rpc::Retry::default();
+        let mut interval = tokio::time::interval(RECONNECT_TICK);
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            interval.tick().await;
+            if !retry.due(discord_busy(), discord_rpc::discord_running(), std::time::Instant::now()) {
+                continue;
+            }
+            let attempt = tokio::time::timeout(RECONNECT_TIMEOUT, reconnect_discord(&app)).await;
+            match attempt.unwrap_or_else(|_| Err("Discord did not answer".into())) {
+                Ok(true) => log::info!("[d-scribe] Reconnected to Discord"),
+                // No saved login: nothing to do until you connect in Settings.
+                Ok(false) => retry.failed(std::time::Instant::now()),
+                Err(e) => {
+                    log::warn!("[d-scribe] Could not reconnect to Discord: {}", e);
+                    retry.failed(std::time::Instant::now());
+                }
+            }
+        }
+    });
+}
+
+/// Connects with the saved login, without a popup. False when there is none, or when a
+/// connection was made meanwhile.
+async fn reconnect_discord(app: &tauri::AppHandle) -> Result<bool, String> {
+    let path = discord_tokens_path(app)?;
     let tokens = match load_tokens(&path)? {
         Some(t) => t,
         None => return Ok(false),
@@ -118,6 +175,9 @@ async fn discord_rpc_auto_reconnect(app: tauri::AppHandle) -> Result<bool, Strin
             refresh_token: refresh,
         },
     )?;
+    if discord_busy() {
+        return Ok(false);
+    }
     let (tx, rx) = mpsc::unbounded_channel();
     spawn_speaking_forwarder(rx);
     client.connect_with_access_token(tx, access_token).await?;
@@ -244,8 +304,9 @@ fn begin_recording(app: tauri::AppHandle, started_by: &'static str) -> Result<Op
         others_device_id: Some(setting_str(&app, "others_device_id")),
     };
     // On by default: while you're muted in Discord, your microphone is recorded as silence.
-    let mic_silenced: audio::MicSilenced =
-        if setting_json(&app, "silence_mic_when_muted").as_bool().unwrap_or(true) { discord_rpc::self_silenced } else { || false };
+    let silence = setting_json(&app, "silence_mic_when_muted").as_bool().unwrap_or(true);
+    let mic_silenced: audio::MicSilenced = if silence { discord_rpc::self_silenced } else { || false };
+    SILENCE_WHEN_MUTED.store(silence, std::sync::atomic::Ordering::SeqCst);
     let handle = match start_audio_capture(&output_path, &mic_path, &audio_sources, started, mic_silenced) {
         Ok(h) => h,
         Err(e) => {
@@ -287,13 +348,23 @@ fn begin_recording(app: tauri::AppHandle, started_by: &'static str) -> Result<Op
     Ok(error)
 }
 
+/// The recording in progress leaves out your microphone while you're muted.
+static SILENCE_WHEN_MUTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Your microphone is being left out right now, because you're muted in Discord.
+fn mic_silenced_now() -> bool {
+    SILENCE_WHEN_MUTED.load(std::sync::atomic::Ordering::SeqCst) && discord_rpc::self_silenced()
+}
+
 /// While recording: finishes a lone speaker's turn once the merge buffer has passed, and tells
-/// the window about each finished segment (`recording-segment`), so it shows who spoke.
+/// the window about each finished segment (`recording-segment`), so it shows who spoke, and when
+/// muting yourself starts or stops leaving out your microphone (`mic-silenced`).
 fn spawn_segment_tick(app: tauri::AppHandle) {
     use std::sync::atomic::Ordering;
     let id = RECORDING_ID.fetch_add(1, Ordering::SeqCst) + 1;
     tauri::async_runtime::spawn(async move {
         let mut sent = 0;
+        let mut silenced = None;
         let mut interval = tokio::time::interval(std::time::Duration::from_millis(500));
         while is_recording() && RECORDING_ID.load(Ordering::SeqCst) == id {
             interval.tick().await;
@@ -306,6 +377,10 @@ fn spawn_segment_tick(app: tauri::AppHandle) {
                 if let (Some(gid), Some(icon)) = (&info.guild_id, &info.guild_icon_url) {
                     images::fetch_guild(&app, gid, icon);
                 }
+            }
+            let silenced_now = mic_silenced_now();
+            if silenced.replace(silenced_now) != Some(silenced_now) {
+                let _ = app.emit("mic-silenced", silenced_now);
             }
             let segments = finished_segments();
             for seg in segments.iter().skip(sent) {
@@ -342,6 +417,7 @@ struct InProgress {
     segments: Vec<SessionSegment>,
     live: live::LiveState,
     place: Option<session::Place>,
+    mic_silenced: bool,
 }
 
 #[tauri::command]
@@ -355,6 +431,7 @@ fn recording_in_progress() -> Option<InProgress> {
         segments: finished_segments(),
         live: live::state(),
         place: session::place(),
+        mic_silenced: mic_silenced_now(),
     })
 }
 
@@ -411,10 +488,18 @@ async fn list_audio_devices_command() -> Result<audio::AudioDevices, String> {
         .map_err(|e| e.to_string())?
 }
 
-/// Peak level (0..1) of a source over 3 seconds, for the Test buttons in Settings.
+/// Listens to a source for 5 seconds, for the Test buttons in Settings: sends the level to
+/// `on_level` as it changes, and returns the loudest (0..1).
 #[tauri::command]
-async fn measure_audio_level_command(mic: bool, device_id: Option<String>) -> Result<f32, String> {
-    tauri::async_runtime::spawn_blocking(move || audio::measure_level(mic, device_id, std::time::Duration::from_secs(3)))
+async fn measure_audio_level_command(
+    mic: bool,
+    device_id: Option<String>,
+    on_level: tauri::ipc::Channel<f32>,
+) -> Result<f32, String> {
+    let report = move |level: f32| {
+        let _ = on_level.send(level);
+    };
+    tauri::async_runtime::spawn_blocking(move || audio::measure_level(mic, device_id, std::time::Duration::from_secs(5), &report))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -1062,14 +1147,7 @@ pub fn run() {
             if !std::env::args().any(|a| a == tray::MINIMIZED_ARG) {
                 tray::show_main_window(app.handle());
             }
-            let handle = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                match discord_rpc_auto_reconnect(handle).await {
-                    Ok(true) => log::info!("[d-scribe] Auto-reconnected to Discord"),
-                    Ok(false) => log::info!("[d-scribe] No saved Discord login"),
-                    Err(e) => log::warn!("[d-scribe] Discord auto-reconnect failed: {}", e),
-                }
-            });
+            spawn_discord_reconnect(app.handle().clone());
             // Set window icon explicitly (helps in dev mode when PE icon may not show)
             let handle = app.handle().clone();
             let _ = app.run_on_main_thread(move || {
@@ -1110,7 +1188,6 @@ pub fn run() {
             get_engines_dir,
             storage_usage_command,
             discord_rpc_connect,
-            discord_rpc_auto_reconnect,
             discord_rpc_connection_state,
             get_channel_info_command,
             start_recording,

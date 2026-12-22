@@ -53,14 +53,14 @@ export function useShortcuts() {
 
 /** Space in a text field, or on a button, is that element's own. */
 function typing(target: EventTarget | null) {
-  const el = target as HTMLElement | null;
-  if (!el) return false;
+  if (!(target instanceof HTMLElement)) return false;
+  const el = target;
   return el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(el.tagName) || el.getAttribute("role") === "tab";
 }
 
-/** Arrow keys in a field, a list or a tab bar are that element's own; on a button they aren't. */
+/** Arrow keys in a field, a list, a tab bar or on a panel divider are that element's own; on a button they aren't. */
 function editing(target: EventTarget | null) {
-  const el = target as HTMLElement | null;
-  if (!el) return false;
-  return el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) || el.getAttribute("role") === "tab";
+  if (!(target instanceof HTMLElement)) return false;
+  const el = target;
+  return el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) || ["tab", "separator"].includes(el.getAttribute("role") ?? "");
 }

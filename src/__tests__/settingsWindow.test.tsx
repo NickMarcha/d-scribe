@@ -54,6 +54,28 @@ describe("settings window", () => {
     expect(screen.getByRole("switch", { name: "Record automatically" })).toBeChecked();
   });
 
+  it("the microphone test shows the level while it listens, then says whether it heard you", async () => {
+    const backend = defaultBackend();
+    let hear = (_: number) => {};
+    const results: ((level: number) => void)[] = [];
+    backend.handlers.measure_audio_level_command = (args) => {
+      hear = (level) => args.onLevel.onmessage(level);
+      return new Promise<number>((resolve) => results.push(resolve));
+    };
+    const user = await renderSettingsWindow();
+    await user.click(screen.getByRole("button", { name: "Audio" }));
+    await user.click((await screen.findAllByRole("button", { name: "Test" }))[0]);
+    expect(await screen.findByText("Say something")).toBeInTheDocument();
+    await act(async () => hear(0.1));
+    expect(document.querySelector<HTMLElement>(".level-fill")!.style.width).toBe("67%");
+    await act(async () => results[0](0.1));
+    expect(await screen.findByText("Works, d-scribe can hear you.")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Test again" }));
+    await act(async () => results[1](0));
+    expect(await screen.findByText(/Heard nothing. Check that this is the right microphone/)).toBeInTheDocument();
+  });
+
   it("leaving out your microphone while muted is on by default and can be turned off", async () => {
     const backend = defaultBackend();
     const user = await renderSettingsWindow();

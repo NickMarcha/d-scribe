@@ -53,6 +53,7 @@ export function LiveRecordingTab() {
             )}
           </div>
         </div>
+        {rec.micSilenced && <p className="field-hint">You&apos;re muted in Discord, so your microphone isn&apos;t being recorded.</p>}
         <p className="field-hint">{liveHint(rec.live)}</p>
         {rec.live.on && rec.slot && <p className="field-hint">{qualityHint(rec.slot)}</p>}
         {blocker && <Blocked blocker={blocker} onClose={() => setBlocker(null)} />}

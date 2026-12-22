@@ -239,14 +239,17 @@ impl Track for FileTrack {
 }
 
 /// Records a source for `duration` and returns its peak level (0..1), so the user can check in
-/// Settings that the right device hears them. `others` uses the same rules as recording.
-pub fn measure_level(mic: bool, device_id: Option<String>, duration: Duration) -> Result<f32, String> {
-    measure_with(backend::capture, Source::new(mic, device_id), duration)
+/// Settings that the right device hears them. `on_level` gets the level on the way, every
+/// `LEVEL_EVERY`. `others` uses the same rules as recording.
+pub fn measure_level(mic: bool, device_id: Option<String>, duration: Duration, on_level: &dyn Fn(f32)) -> Result<f32, String> {
+    measure_with(backend::capture, Source::new(mic, device_id), duration, on_level)
 }
 
-fn measure_with(capture: CaptureFn, source: Source, duration: Duration) -> Result<f32, String> {
+const LEVEL_EVERY: Duration = Duration::from_millis(100);
+
+fn measure_with(capture: CaptureFn, source: Source, duration: Duration, on_level: &dyn Fn(f32)) -> Result<f32, String> {
     let stop = AtomicBool::new(false);
-    let mut meter = PeakMeter { stop: &stop, duration, started: None, peak: 0 };
+    let mut meter = PeakMeter { stop: &stop, duration, started: None, peak: 0, on_level, recent: 0, reported: Instant::now() };
     capture(&source, &stop, &mut meter)?;
     Ok(meter.peak as f32 / i16::MAX as f32)
 }
@@ -256,6 +259,10 @@ struct PeakMeter<'a> {
     duration: Duration,
     started: Option<Instant>,
     peak: i32,
+    on_level: &'a dyn Fn(f32),
+    /// The loudest since the last report.
+    recent: i32,
+    reported: Instant,
 }
 
 impl Track for PeakMeter<'_> {
@@ -266,7 +273,13 @@ impl Track for PeakMeter<'_> {
 
     fn audio(&mut self, samples: Option<&[i16]>) -> Result<(), String> {
         if let Some(s) = samples {
-            self.peak = s.iter().fold(self.peak, |m, &x| m.max((x as i32).abs()));
+            self.recent = s.iter().fold(self.recent, |m, &x| m.max((x as i32).abs()));
+            self.peak = self.peak.max(self.recent);
+        }
+        if self.reported.elapsed() >= LEVEL_EVERY {
+            (self.on_level)(self.recent as f32 / i16::MAX as f32);
+            self.recent = 0;
+            self.reported = Instant::now();
         }
         if self.started.is_some_and(|t| t.elapsed() >= self.duration) {
             self.stop.store(true, Ordering::SeqCst);
@@ -400,7 +413,7 @@ mod tests {
             }
             Ok(())
         }
-        let level = measure_with(loud, Source::Mic(None), Duration::from_millis(30)).unwrap();
+        let level = measure_with(loud, Source::Mic(None), Duration::from_millis(30), &|_| {}).unwrap();
         assert!((level - 0.5).abs() < 0.01, "level {level}");
     }
 
@@ -410,8 +423,18 @@ mod tests {
             track.opened()?;
             track.discord_missing()
         }
-        let err = measure_with(no_discord, Source::Others(None), Duration::from_secs(3)).err().unwrap();
+        let err = measure_with(no_discord, Source::Others(None), Duration::from_secs(3), &|_| {}).err().unwrap();
         assert_eq!(err, "Discord is not running");
+    }
+
+    #[test]
+    fn level_test_reports_the_level_as_it_changes() {
+        let levels = std::cell::RefCell::new(Vec::new());
+        let peak = measure_with(beeping, Source::Mic(None), Duration::from_millis(350), &|l| levels.borrow_mut().push(l)).unwrap();
+        let levels = levels.into_inner();
+        assert!((peak - 1000.0 / i16::MAX as f32).abs() < 1e-6);
+        assert_eq!(levels[0], peak, "the beep");
+        assert_eq!(*levels.last().unwrap(), 0.0, "quiet again");
     }
 
     #[test]

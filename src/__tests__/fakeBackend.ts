@@ -124,8 +124,10 @@ export class FakeBackend {
   nextUntranscribed: { start_ms: number; end_ms: number }[] = [];
   /** Why transcription can't start with a recording (the backend checks the model), or null. */
   startTranscribeError: string | null = null;
+  /** Discord is open, though d-scribe isn't connected to it. */
+  discordRunning = false;
   /** The recording in progress, as `recording_in_progress` reports it. */
-  inProgress: { startedBy: "you" | "auto"; elapsedMs: number; segments: Segment[]; live: object; place?: object | null } | null = null;
+  inProgress: { startedBy: "you" | "auto"; elapsedMs: number; segments: Segment[]; live: object; place?: object | null; micSilenced?: boolean } | null = null;
   /** Path `stop_recording` saves the recording under. */
   autoSavePath: (state: SessionState) => string = (state) => recordingPath(state.session_id);
   /** Per-command overrides; take precedence over the built-in handlers. */
@@ -359,7 +361,7 @@ export class FakeBackend {
 
       // app
       case "discord_rpc_connection_state":
-        return { state: "Disconnected", discord_running: false };
+        return { state: "Disconnected", discord_running: this.discordRunning };
       case "get_channel_info_command":
         return null;
       case "get_app_data_dir":
