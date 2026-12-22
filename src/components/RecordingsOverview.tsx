@@ -216,7 +216,7 @@ export function RecordingsOverview({ projects, retentionDays, maxGb, textDays, a
                       {queue.running?.path === p.path
                         ? ", transcribing"
                         : queue.waiting.includes(p.path)
-                          ? ", waiting to be transcribed"
+                          ? ", waiting"
                           : !p.transcribed && ", not transcribed"}
                       {p.audio_removed && ", transcript only"}
                     </span>

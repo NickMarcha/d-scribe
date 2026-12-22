@@ -333,6 +333,7 @@ function OpenRecording({ path, state, canUndo, canRedo }: { path: string; state:
         onRetranscribeModelChange={setRetranscribeModelId}
         onRetranscribe={retranscribeSegment}
         retranscribingIndex={retranscribingIndex >= 0 ? retranscribingIndex : null}
+        waiting={queued}
         retranscribeDisabled={segmentBusy}
         lineRequest={lineRequest}
       />

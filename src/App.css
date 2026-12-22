@@ -537,6 +537,7 @@ button.active:hover:not(:disabled) {
 .bottom-bar {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 16px;
   min-height: 48px;
@@ -554,8 +555,7 @@ button.active:hover:not(:disabled) {
 }
 
 .player-bar .playback-bar {
-  flex: 1;
-  min-width: 0;
+  flex: 1 0 auto;
 }
 
 .status-line:empty {
@@ -563,6 +563,8 @@ button.active:hover:not(:disabled) {
 }
 
 .player-title {
+  flex: 0 1 auto;
+  min-width: 0;
   max-width: 240px;
   white-space: nowrap;
   overflow: hidden;

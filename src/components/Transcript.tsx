@@ -55,6 +55,8 @@ interface TranscriptProps {
   retranscribingIndex: number | null;
   /** True while another transcription runs, so whisper isn't started twice. */
   retranscribeDisabled: boolean;
+  /** Being transcribed, or in line for it. */
+  waiting?: boolean;
   /** From a search result: show this line with the search text found in the reader. */
   lineRequest?: LineRequest;
 }
@@ -260,6 +262,7 @@ export function Transcript(props: TranscriptProps) {
             events={props.events}
             selfId={props.selfId}
             lineMenu={lineMenu}
+            waiting={props.waiting}
           />
         ) : (
           <Editor {...props} setRowRef={setRowRef} />
@@ -343,6 +346,7 @@ export type ReaderLayout = "turns" | "grouped";
 
 function Reader({
   data,
+  waiting,
   activeIndex,
   onSeek,
   setRowRef,
@@ -356,6 +360,7 @@ function Reader({
   selfId,
   lineMenu,
 }: {
+  waiting?: boolean;
   data: TranscriptData;
   activeIndex: number | null;
   onSeek: (i: number) => void;
@@ -415,7 +420,7 @@ function Reader({
 
   return (
     <>
-      {!hasText && <p className="transcript-empty">Not transcribed yet. Pick a language and click Transcribe.</p>}
+      {!hasText && !waiting && <p className="transcript-empty">Not transcribed yet. Pick a language and click Transcribe.</p>}
       {layout === "turns" ? (
         <TurnBlocks
           blocks={placed.blocks}

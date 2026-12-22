@@ -10,6 +10,7 @@
 
 .playback-seek {
   flex: 1;
+  width: 80px;
   min-width: 80px;
   accent-color: var(--accent);
 }

@@ -1,9 +1,10 @@
-/* In the bottom bar, right of the player. */
+/* In the bottom bar, right of the player, or under it when the window is narrow. */
 .task-bar {
-  flex: 0 1 520px;
+  flex: 1 1 380px;
+  max-width: 520px;
   min-width: 0;
   display: grid;
-  grid-template-columns: fit-content(220px) 1fr auto;
+  grid-template-columns: fit-content(220px) minmax(60px, 1fr) auto;
   align-items: center;
   gap: 4px 12px;
   font-size: 13px;

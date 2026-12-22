@@ -26,7 +26,7 @@ describe("transcription queue", () => {
     expect(a.args.path).toBe(PATH_A);
     expect(backend.pendingCalls("transcribe_recording")).toHaveLength(1);
     expect(list().getByText(/, transcribing/)).toBeInTheDocument();
-    expect(list().getByText(/, waiting to be transcribed/)).toBeInTheDocument();
+    expect(list().getByText(/, waiting$/)).toBeInTheDocument();
     expect(screen.getByText(/^Transcribing .*Alpha server.* with medium\.en, 1 more waiting$/)).toBeInTheDocument();
     expect(screen.getByText(/Next in line/)).toBeInTheDocument();
 
@@ -74,7 +74,7 @@ describe("transcription queue", () => {
     backend.queuePaused = true;
     backend.handlers.transcription_queue = () => ({ running: null, waiting: [PATH_A], failed: [], paused: true });
     const user = await renderApp();
-    await waitFor(() => expect(list().getByText(/, waiting to be transcribed/)).toBeInTheDocument());
+    await waitFor(() => expect(list().getByText(/, waiting$/)).toBeInTheDocument());
     await user.click(list().getAllByRole("button", { name: /Alpha server/ })[0]);
     expect(await screen.findByText(/Waits until the call in progress/)).toBeInTheDocument();
   });
