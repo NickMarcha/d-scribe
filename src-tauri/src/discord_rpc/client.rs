@@ -4,15 +4,22 @@
 //! (no Client Secret, no RPC Origin). Channel changes are detected by polling
 //! GET_SELECTED_VOICE_CHANNEL.
 //!
+//! Discord answers as the account that is active in it, named in READY, and refuses another
+//! account's token. So a saved login is looked up only once READY has said who it is
+//! (`token_store.rs`). Switching accounts in Discord closes the connection.
+//!
 //! Only one connection is active at a time: starting a new one aborts the previous one, and
 //! only the current connection (by generation) may write the global channel/connected state.
 
 use crate::discord_rpc::events::SpeakingEvent;
 use crate::discord_rpc::ipc::{IpcReader, IpcWriter};
+use crate::discord_rpc::token_store::{forget_login, load_logins, save_login, Login};
+use crate::discord_rpc::Account;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use rand::RngCore;
 use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
 use tokio::sync::mpsc;
 
 /// OAuth2 scopes requested in AUTHORIZE.
@@ -122,88 +129,141 @@ async fn exchange_code(client_id: &str, code: &str, code_verifier: &str) -> Resu
     .await
 }
 
-pub struct DiscordRpcClient {
-    client_id: String,
-}
-
-impl DiscordRpcClient {
-    pub fn new(client_id: String) -> Self {
-        Self { client_id }
-    }
-
-    /// Exchange a refresh token for a new access token (public client: no secret).
-    /// Returns (access_token, refresh_token_to_save). Discord rotates refresh tokens, so the
-    /// caller must persist the returned one right away.
-    pub async fn refresh_tokens(&self, refresh_token: &str) -> Result<(String, String), String> {
+/// Exchange a saved login's refresh token for an access token. Discord rotates refresh tokens,
+/// so the new one is saved right away. In its own task: an attempt that is given up on must not
+/// lose the new token. None when Discord no longer accepts the login, which is then forgotten.
+async fn renew(logins: &Path, account: &Account, login: Login) -> Result<Option<String>, String> {
+    let (path, account) = (logins.to_path_buf(), account.clone());
+    tokio::spawn(async move {
         let tokens = post_token(&[
             ("grant_type", "refresh_token"),
-            ("refresh_token", refresh_token),
-            ("client_id", self.client_id.as_str()),
+            ("refresh_token", login.refresh_token.as_str()),
+            ("client_id", login.client_id.as_str()),
         ])
-        .await?;
-        let refresh = tokens
-            .refresh_token
-            .unwrap_or_else(|| refresh_token.to_string());
-        Ok((tokens.access_token, refresh))
-    }
+        .await;
+        let tokens = match tokens {
+            Ok(t) => t,
+            Err(e) if e.contains("invalid_grant") => {
+                log::warn!("[discord-rpc] Discord no longer accepts the login of {}: {}", account.username, e);
+                forget_login(&path, &account.id)?;
+                return Ok(None);
+            }
+            Err(e) => return Err(e),
+        };
+        let refresh_token = tokens.refresh_token.unwrap_or(login.refresh_token);
+        save_login(&path, &account.id, Login { client_id: login.client_id, refresh_token, username: account.username })?;
+        Ok(Some(tokens.access_token))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
 
-    /// Connect and authorize (Discord shows an approval popup).
-    /// Returns the refresh token to persist.
-    pub async fn connect(
-        &self,
-        tx: mpsc::UnboundedSender<SpeakingEvent>,
-    ) -> Result<Option<String>, String> {
-        self.start(tx, None).await
-    }
+/// How to sign in.
+#[derive(Clone, Copy, PartialEq)]
+enum SignIn {
+    /// Discord asks you to approve d-scribe.
+    Popup,
+    /// With the login saved for the active account.
+    Saved,
+}
 
-    /// Connect with an access token from `refresh_tokens` (no popup).
-    pub async fn connect_with_access_token(
-        &self,
-        tx: mpsc::UnboundedSender<SpeakingEvent>,
-        access_token: String,
-    ) -> Result<(), String> {
-        self.start(tx, Some(access_token)).await.map(|_| ())
-    }
+#[derive(Debug, PartialEq)]
+enum ConnectError {
+    /// No saved login for the active account. The connection stays open, unused, until you
+    /// switch accounts.
+    NoLogin(Account),
+    /// The active account's login was made with this other Discord app, and an app is chosen
+    /// when the connection opens.
+    OtherApp(String),
+    Failed(String),
+}
 
-    async fn start(
-        &self,
-        tx: mpsc::UnboundedSender<SpeakingEvent>,
-        access_token: Option<String>,
-    ) -> Result<Option<String>, String> {
-        let generation = connection::begin_generation();
-        let (reader, writer) = crate::discord_rpc::ipc::connect_ipc(&self.client_id).await?;
-        self.run_on(generation, reader, writer, tx, access_token).await
+impl From<String> for ConnectError {
+    fn from(e: String) -> Self {
+        ConnectError::Failed(e)
     }
+}
 
-    async fn run_on(
-        &self,
-        generation: u64,
-        reader: IpcReader,
-        writer: IpcWriter,
-        tx: mpsc::UnboundedSender<SpeakingEvent>,
-        access_token: Option<String>,
-    ) -> Result<Option<String>, String> {
-        let conn = connection::Conn::new(reader, writer, tx);
-        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
-        let handle = tokio::spawn(connection::run(
-            conn,
-            generation,
-            self.client_id.clone(),
-            access_token,
-            ready_tx,
-        ));
-        connection::register_task(generation, handle.abort_handle());
-        ready_rx
-            .await
-            .map_err(|_| "Discord connection was stopped".to_string())?
+/// Connect as the active account, asking you to approve it in Discord, and save the login.
+pub async fn connect(client_id: &str, logins: &Path, tx: mpsc::UnboundedSender<SpeakingEvent>) -> Result<(), String> {
+    match start(client_id, SignIn::Popup, logins, tx).await {
+        Ok(()) => Ok(()),
+        Err(ConnectError::Failed(e)) => Err(e),
+        Err(e) => Err(format!("{e:?}")),
     }
+}
+
+/// What came of `connect_saved`.
+#[derive(Debug, PartialEq)]
+pub enum Reconnected {
+    Connected,
+    /// d-scribe has logins, but not for the account Discord is signed in as.
+    NoLogin(Account),
+    /// Nothing is saved: connect in Settings first.
+    NoLogins,
+}
+
+/// Connect as whichever account is active in Discord, with its saved login and without a popup.
+pub async fn connect_saved(logins: &Path, tx: mpsc::UnboundedSender<SpeakingEvent>) -> Result<Reconnected, String> {
+    let Some(mut app) = load_logins(logins)?.into_values().next().map(|l| l.client_id) else {
+        return Ok(Reconnected::NoLogins);
+    };
+    // Twice at most: which app the login needs is known once Discord has named the account.
+    for _ in 0..2 {
+        match start(&app, SignIn::Saved, logins, tx.clone()).await {
+            Ok(()) => return Ok(Reconnected::Connected),
+            Err(ConnectError::NoLogin(account)) => return Ok(Reconnected::NoLogin(account)),
+            Err(ConnectError::OtherApp(id)) => app = id,
+            Err(ConnectError::Failed(e)) => return Err(e),
+        }
+    }
+    Err("The account in Discord changed while connecting".into())
+}
+
+/// Close the connection, if there is one.
+pub fn disconnect() {
+    connection::begin_generation();
+}
+
+async fn start(
+    client_id: &str,
+    sign_in: SignIn,
+    logins: &Path,
+    tx: mpsc::UnboundedSender<SpeakingEvent>,
+) -> Result<(), ConnectError> {
+    let generation = connection::begin_generation();
+    let (reader, writer) = crate::discord_rpc::ipc::connect_ipc(client_id).await?;
+    run_on(generation, reader, writer, tx, client_id, sign_in, logins).await
+}
+
+async fn run_on(
+    generation: u64,
+    reader: IpcReader,
+    writer: IpcWriter,
+    tx: mpsc::UnboundedSender<SpeakingEvent>,
+    client_id: &str,
+    sign_in: SignIn,
+    logins: &Path,
+) -> Result<(), ConnectError> {
+    let conn = connection::Conn::new(reader, writer, tx);
+    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+    let handle = tokio::spawn(connection::run(
+        conn,
+        generation,
+        client_id.to_string(),
+        sign_in,
+        PathBuf::from(logins),
+        ready_tx,
+    ));
+    connection::register_task(generation, handle.abort_handle());
+    ready_rx.await.map_err(|_| "Discord connection was stopped".to_string())?
 }
 
 mod connection {
     use super::*;
     use crate::discord_rpc::events::ChannelInfo;
     use crate::discord_rpc::ipc::{OPCODE_CLOSE, OPCODE_FRAME, OPCODE_PING};
-    use crate::discord_rpc::{clear_channel_info, set_channel_info, set_rpc_connected};
+    use crate::discord_rpc::{clear_channel_info, set_account, set_channel_info, set_rpc_connected};
     use crate::session::VoiceFlags;
     use log::{debug, error, info, warn};
     use serde_json::{json, Value};
@@ -246,6 +306,7 @@ mod connection {
         }
         set_rpc_connected(false);
         clear_channel_info();
+        set_account(None);
         generation
     }
 
@@ -501,16 +562,17 @@ mod connection {
             }
         }
 
-        async fn wait_ready(&mut self) -> Result<(), String> {
+        /// Waits until Discord is ready, and returns the account that is active in it.
+        async fn wait_ready(&mut self) -> Result<Account, String> {
             loop {
                 let p = self.next_payload().await?;
                 match str_field(&p, "evt") {
                     Some("READY") => {
-                        // Discord answers as whichever account is active, which changes when
-                        // you switch accounts in Discord.
-                        let user = p.pointer("/data/user/username").and_then(Value::as_str).unwrap_or("unknown");
-                        info!("[discord-rpc] READY, Discord is signed in as {}", user);
-                        return Ok(());
+                        let user = p.pointer("/data/user").unwrap_or(&Value::Null);
+                        let id = str_field(user, "id").ok_or("Discord isn't signed in to an account")?;
+                        let username = str_field(user, "username").unwrap_or(id);
+                        info!("[discord-rpc] READY, Discord is signed in as {}", username);
+                        return Ok(Account { id: id.to_string(), username: username.to_string() });
                     }
                     Some("ERROR") => {
                         return Err(RpcError::from_data(p.get("data").unwrap_or(&Value::Null)).into())
@@ -976,22 +1038,37 @@ mod connection {
         exchange_code(client_id, code, &pkce.verifier).await
     }
 
-    /// READY, authorize (unless an access token is given), AUTHENTICATE, then read the
-    /// selected voice channel. Not being in a voice channel is fine: polling picks it up.
+    /// READY, sign in as the account it names, AUTHENTICATE, then read the selected voice
+    /// channel. Not being in a voice channel is fine: polling picks it up.
     async fn setup(
         conn: &mut Conn,
         generation: u64,
         client_id: &str,
-        access_token: Option<String>,
-    ) -> Result<(ChannelTracker, Option<String>), String> {
+        sign_in: SignIn,
+        logins: &Path,
+    ) -> Result<(ChannelTracker, Account), ConnectError> {
         info!("[discord-rpc] Waiting for READY...");
-        conn.wait_ready().await?;
+        let account = conn.wait_ready().await?;
 
-        let (access_token, refresh_token) = match access_token {
-            Some(token) => (token, None),
-            None => {
+        // The new login after a popup, saved once Discord has accepted it.
+        let mut new_login = None;
+        let access_token = match sign_in {
+            SignIn::Popup => {
                 let tokens = authorize(conn, client_id).await?;
-                (tokens.access_token, tokens.refresh_token)
+                new_login = tokens.refresh_token;
+                tokens.access_token
+            }
+            SignIn::Saved => {
+                let Some(login) = load_logins(logins)?.remove(&account.id) else {
+                    return Err(ConnectError::NoLogin(account));
+                };
+                if login.client_id != client_id {
+                    return Err(ConnectError::OtherApp(login.client_id));
+                }
+                match renew(logins, &account, login).await? {
+                    Some(token) => token,
+                    None => return Err(ConnectError::NoLogin(account)),
+                }
             }
         };
 
@@ -1007,6 +1084,10 @@ mod connection {
             .get("user")
             .and_then(|u| str_field(u, "id"))
             .map(String::from);
+        if let Some(refresh_token) = new_login {
+            let login = Login { client_id: client_id.to_string(), refresh_token, username: account.username.clone() };
+            save_login(logins, &account.id, login)?;
+        }
 
         conn.subscribe_global()
             .await
@@ -1016,27 +1097,44 @@ mod connection {
             .poll_selected_channel(conn)
             .await
             .map_err(|e| format!("Could not read the voice channel: {}", String::from(e)))?;
-        Ok((tracker, refresh_token))
+        Ok((tracker, account))
     }
 
     pub(super) async fn run(
         mut conn: Conn,
         generation: u64,
         client_id: String,
-        access_token: Option<String>,
-        ready_tx: tokio::sync::oneshot::Sender<Result<Option<String>, String>>,
+        sign_in: SignIn,
+        logins: PathBuf,
+        ready_tx: tokio::sync::oneshot::Sender<Result<(), ConnectError>>,
     ) {
-        let mut tracker = match setup(&mut conn, generation, &client_id, access_token).await {
-            Ok((tracker, refresh_token)) => {
-                info!("[discord-rpc] Connected");
+        let mut tracker = match setup(&mut conn, generation, &client_id, sign_in, &logins).await {
+            Ok((tracker, account)) => {
+                info!("[discord-rpc] Connected as {}", account.username);
                 if is_current(generation) {
+                    set_account(Some((account, true)));
                     set_rpc_connected(true);
                 }
-                let _ = ready_tx.send(Ok(refresh_token));
+                let _ = ready_tx.send(Ok(()));
                 tracker
             }
+            Err(ConnectError::NoLogin(account)) => {
+                info!("[discord-rpc] No login saved for {}; waiting until you connect it or switch accounts", account.username);
+                if is_current(generation) {
+                    set_account(Some((account.clone(), false)));
+                }
+                let _ = ready_tx.send(Err(ConnectError::NoLogin(account)));
+                // Discord closes the connection when you switch accounts.
+                while conn.next_payload().await.is_ok() {}
+                if is_current(generation) {
+                    set_account(None);
+                }
+                return;
+            }
             Err(e) => {
-                error!("[discord-rpc] Connect failed: {}", e);
+                if let ConnectError::Failed(e) = &e {
+                    error!("[discord-rpc] Connect failed: {}", e);
+                }
                 let _ = ready_tx.send(Err(e));
                 return;
             }
@@ -1049,6 +1147,7 @@ mod connection {
         if is_current(generation) {
             set_rpc_connected(false);
             clear_channel_info();
+            set_account(None);
         }
     }
 }
@@ -1060,22 +1159,24 @@ mod tests {
 
     use super::*;
     use crate::discord_rpc::ipc::handshake;
-    use crate::discord_rpc::{get_channel_info, is_rpc_connected};
-    use fake_discord::scenario::{Action, Channel, Member, Scenario};
+    use crate::discord_rpc::{account_without_login, connected_account, get_channel_info, is_rpc_connected};
+    use fake_discord::scenario::{Action, Channel, Member, Scenario, User};
     use fake_discord::FakeDiscord;
     use std::sync::Arc;
     use std::time::Duration;
 
     async fn connect(
         fake: &Arc<FakeDiscord>,
-        access_token: Option<String>,
-    ) -> (Result<Option<String>, String>, mpsc::UnboundedReceiver<SpeakingEvent>) {
+        sign_in: SignIn,
+        client_id: &str,
+        logins: &Path,
+    ) -> (Result<(), ConnectError>, mpsc::UnboundedReceiver<SpeakingEvent>) {
         let (ours, theirs) = tokio::io::duplex(64 * 1024);
         tokio::spawn(fake.clone().serve(theirs));
         let (tx, rx) = mpsc::unbounded_channel();
         let generation = connection::begin_generation();
-        let (reader, writer) = handshake(Box::new(ours), "42").await.unwrap();
-        let result = DiscordRpcClient::new("42".into()).run_on(generation, reader, writer, tx, access_token).await;
+        let (reader, writer) = handshake(Box::new(ours), client_id).await.unwrap();
+        let result = run_on(generation, reader, writer, tx, client_id, sign_in, logins).await;
         (result, rx)
     }
 
@@ -1106,8 +1207,14 @@ mod tests {
         });
 
         // First connect: popup approval, code exchange with PKCE, AUTHENTICATE.
-        let (result, mut rx) = connect(&fake, None).await;
-        let refresh = result.unwrap().expect("a refresh token to save");
+        let dir = std::env::temp_dir().join(format!("d-scribe-logins-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let logins = dir.join("discord_tokens.json");
+        let (result, mut rx) = connect(&fake, SignIn::Popup, "42", &logins).await;
+        result.unwrap();
+        let first = load_logins(&logins).unwrap()["100"].clone();
+        assert_eq!((first.client_id.as_str(), first.username.as_str()), ("42", "you"));
+        assert_eq!(connected_account().unwrap().id, "100");
         assert!(is_rpc_connected());
         let info = get_channel_info().expect("channel info is published");
         assert_eq!(info.channel_id, "301");
@@ -1148,25 +1255,70 @@ mod tests {
         assert!(info.voice["201"].self_mute);
         assert!(info.participants.contains_key("203"));
 
-        // Auto-reconnect: refresh (Discord rotates the token), then connect without a popup.
-        let client = DiscordRpcClient::new("42".into());
-        let (access, rotated) = client.refresh_tokens(&refresh).await.unwrap();
-        assert_ne!(rotated, refresh);
-        assert!(client.refresh_tokens(&refresh).await.is_err(), "an old refresh token is refused");
-        let (result, _rx) = connect(&fake, Some(access)).await;
-        assert_eq!(result, Ok(None));
+        // Auto-reconnect: renews the login (Discord rotates the token), then connects without a popup.
+        let (result, _rx) = connect(&fake, SignIn::Saved, "42", &logins).await;
+        assert_eq!(result, Ok(()));
         assert!(is_rpc_connected());
+        let renewed = load_logins(&logins).unwrap()["100"].clone();
+        assert_ne!(renewed.refresh_token, first.refresh_token);
 
-        // A revoked login and a cancelled popup fail with messages the user can act on.
-        fake.set_reject_tokens(true);
-        let err = connect(&fake, Some("fake-access-1".into())).await.0.unwrap_err();
-        assert!(err.starts_with("Discord rejected the access token: Invalid access token (code 4009)"), "{}", err);
+        // You switch accounts in Discord. The other account has no login: d-scribe says so and
+        // waits, without trying the first account's token.
+        let other = Account { id: "500".into(), username: "alt".into() };
+        let switch = |id: &str, name: &str| fake.apply(Action::SwitchAccount { user: User { id: id.into(), username: name.into() } });
+        let until = |what: &'static str, done: fn() -> bool| async move {
+            for _ in 0..250 {
+                if done() {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            panic!("{what}");
+        };
+        switch("500", "alt");
+        until("the switch closes the connection", || !is_rpc_connected()).await;
+        assert_eq!(connected_account(), None);
+        let (result, _rx) = connect(&fake, SignIn::Saved, "42", &logins).await;
+        assert_eq!(result, Err(ConnectError::NoLogin(other.clone())));
+        assert_eq!(account_without_login(), Some(other.clone()));
+        assert!(!is_rpc_connected());
+        assert_eq!(load_logins(&logins).unwrap()["100"], renewed, "the first login is left alone");
+
+        // Switching back ends the wait, and the first account connects by itself.
+        switch("100", "you");
+        until("switching ends the wait", || account_without_login().is_none()).await;
+        assert_eq!(connect(&fake, SignIn::Saved, "42", &logins).await.0, Ok(()));
+        assert_eq!(connected_account().unwrap().id, "100");
+
+        // Connect the other account once, here with another Discord app. Then each account
+        // connects with its own login and app.
+        switch("500", "alt");
+        until("the switch closes the connection", || !is_rpc_connected()).await;
+        assert_eq!(connect(&fake, SignIn::Popup, "43", &logins).await.0, Ok(()));
+        assert_eq!(load_logins(&logins).unwrap().len(), 2);
+        assert_eq!(connect(&fake, SignIn::Saved, "42", &logins).await.0, Err(ConnectError::OtherApp("43".into())));
+        assert_eq!(connect(&fake, SignIn::Saved, "43", &logins).await.0, Ok(()));
+        assert_eq!(connected_account(), Some(other));
+        switch("100", "you");
+        until("the switch closes the connection", || !is_rpc_connected()).await;
+        assert_eq!(connect(&fake, SignIn::Saved, "42", &logins).await.0, Ok(()));
+        assert_eq!(connected_account().unwrap().id, "100");
+
+        // A cancelled popup fails with a message the user can act on.
+        fake.set_deny_authorize(true);
+        let Err(ConnectError::Failed(err)) = connect(&fake, SignIn::Popup, "42", &logins).await.0 else { panic!("no error") };
+        assert!(err.starts_with("Authorization was cancelled."), "{}", err);
         assert!(!is_rpc_connected());
         assert!(get_channel_info().is_none());
-        fake.set_reject_tokens(false);
-        fake.set_deny_authorize(true);
-        let err = connect(&fake, None).await.0.unwrap_err();
-        assert!(err.starts_with("Authorization was cancelled."), "{}", err);
+
+        // A login Discord refuses for good is forgotten, so d-scribe asks you to connect again.
+        fake.set_reject_tokens(true);
+        let result = connect(&fake, SignIn::Saved, "42", &logins).await.0;
+        assert!(matches!(result, Err(ConnectError::NoLogin(ref a)) if a.id == "100"), "{:?}", result);
+        let left: Vec<String> = load_logins(&logins).unwrap().into_keys().collect();
+        assert_eq!(left, ["500"]);
+        connection::begin_generation();
+        let _ = std::fs::remove_dir_all(&dir);
 
         let commands = fake.commands();
         assert_eq!(

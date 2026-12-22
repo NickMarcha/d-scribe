@@ -78,7 +78,8 @@ enum Event {
     VoiceState { evt: &'static str, channel_id: String, data: Value },
     /// An event without a channel (VOICE_CHANNEL_SELECT, VOICE_CONNECTION_STATUS).
     Global { evt: &'static str, data: Value },
-    Close,
+    /// Discord closes every connection, with this reason.
+    Close(&'static str),
 }
 
 /// Someone's mute and deafen flags.
@@ -108,9 +109,12 @@ pub type Player = Box<dyn Fn(&str, Option<&Path>, Duration) + Send + Sync>;
 struct World {
     scenario: Scenario,
     channel: Option<Channel>,
-    /// Authorization code -> PKCE challenge.
-    codes: HashMap<String, String>,
-    access_tokens: HashSet<String>,
+    /// Authorization code -> PKCE challenge and the account that approved it.
+    codes: HashMap<String, (String, String)>,
+    /// Access token -> the account (user id) it belongs to.
+    access_tokens: HashMap<String, String>,
+    /// Refresh token -> its account. One from an earlier run of the fake counts as the active account's.
+    refresh_tokens: HashMap<String, String>,
     used_refresh_tokens: HashSet<String>,
     issued: u64,
     /// `http://host:port` of the HTTP server once it runs; server icons point there.
@@ -156,7 +160,8 @@ impl FakeDiscord {
                 scenario,
                 channel: None,
                 codes: HashMap::new(),
-                access_tokens: HashSet::new(),
+                access_tokens: HashMap::new(),
+                refresh_tokens: HashMap::new(),
                 used_refresh_tokens: HashSet::new(),
                 issued: 0,
                 http_base: None,
@@ -311,7 +316,16 @@ impl FakeDiscord {
             }
             Action::Close => {
                 self.say("Discord closes all connections");
-                let _ = self.events.send(Event::Close);
+                let _ = self.events.send(Event::Close("Discord is closing"));
+            }
+            Action::SwitchAccount { user } => {
+                self.say(format!("You switch to the account {} ({})", user.username, user.id));
+                {
+                    let mut w = self.world.lock().unwrap();
+                    w.scenario.user = user;
+                    w.channel = None;
+                }
+                let _ = self.events.send(Event::Close("User logout"));
             }
         }
     }
@@ -383,14 +397,19 @@ impl FakeDiscord {
                 }
                 w.issued += 1;
                 let code = format!("fake-code-{}", w.issued);
-                w.codes.insert(code.clone(), args["code_challenge"].as_str().unwrap().to_string());
+                let account = w.scenario.user.id.clone();
+                w.codes.insert(code.clone(), (args["code_challenge"].as_str().unwrap().to_string(), account));
                 Ok(json!({ "code": code }))
             }
             "AUTHENTICATE" => {
                 let w = self.world.lock().unwrap();
                 let token = args["access_token"].as_str().unwrap_or("");
-                if w.scenario.reject_tokens || !w.access_tokens.contains(token) {
+                let account = w.access_tokens.get(token);
+                if w.scenario.reject_tokens || account.is_none() {
                     return Err((ERR_INVALID_TOKEN, "Invalid access token".into()));
+                }
+                if account != Some(&w.scenario.user.id) {
+                    return Err((ERR_INVALID_TOKEN, "Token does not match current user".into()));
                 }
                 conn.authenticated = true;
                 Ok(json!({
@@ -538,8 +557,8 @@ impl FakeDiscord {
                             write_frame(&mut writer, OP_FRAME, &payload.to_string()).await.map_err(|e| e.to_string())?;
                         }
                     }
-                    Ok(Event::Close) => {
-                        let close = json!({ "code": 1000, "message": "Discord is closing" }).to_string();
+                    Ok(Event::Close(reason)) => {
+                        let close = json!({ "code": 1000, "message": reason }).to_string();
                         let _ = write_frame(&mut writer, OP_CLOSE, &close).await;
                         return Ok(());
                     }
@@ -559,18 +578,19 @@ impl FakeDiscord {
         if get("client_id").is_empty() {
             return (401, json!({ "error": "invalid_client" }));
         }
-        match get("grant_type") {
+        let account = match get("grant_type") {
             "authorization_code" => {
                 if get("redirect_uri") != REDIRECT_URI {
                     return (400, json!({ "error": "invalid_request", "error_description": "Invalid \"redirect_uri\" in request." }));
                 }
-                let Some(challenge) = w.codes.remove(get("code")) else {
+                let Some((challenge, account)) = w.codes.remove(get("code")) else {
                     return invalid_grant("Invalid \"code\" in request.");
                 };
                 let expected = URL_SAFE_NO_PAD.encode(Sha256::digest(get("code_verifier").as_bytes()));
                 if expected != challenge {
                     return invalid_grant("Invalid \"code_verifier\" in request.");
                 }
+                account
             }
             "refresh_token" => {
                 let refresh = get("refresh_token");
@@ -581,13 +601,15 @@ impl FakeDiscord {
                 if !w.used_refresh_tokens.insert(refresh.to_string()) {
                     return invalid_grant("Invalid \"refresh_token\" in request.");
                 }
+                w.refresh_tokens.get(refresh).cloned().unwrap_or_else(|| w.scenario.user.id.clone())
             }
             _ => return (400, json!({ "error": "unsupported_grant_type" })),
-        }
+        };
         w.issued += 1;
         let n = w.issued;
         let access = format!("fake-access-{}", n);
-        w.access_tokens.insert(access.clone());
+        w.access_tokens.insert(access.clone(), account.clone());
+        w.refresh_tokens.insert(format!("fake-refresh-{}", n), account);
         self.say(format!("-> token {} for {}", access, get("grant_type")));
         (
             200,
@@ -605,7 +627,7 @@ impl FakeDiscord {
     pub fn user_guilds(&self, authorization: &str) -> (u16, Value) {
         let w = self.world.lock().unwrap();
         let token = authorization.strip_prefix("Bearer ").unwrap_or("");
-        if !w.access_tokens.contains(token) {
+        if !w.access_tokens.contains_key(token) {
             return (401, json!({ "message": "401: Unauthorized", "code": 0 }));
         }
         let guilds: Vec<Value> = w.scenario.guilds.iter().map(|(id, name)| json!({ "id": id, "name": name })).collect();

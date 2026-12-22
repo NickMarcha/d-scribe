@@ -106,13 +106,18 @@ export function WindowButtons({ maximize = true, closeTitle = "Close to the tray
 function DiscordStatus() {
   const [state, setState] = useState<DiscordState | null>(null);
   const [running, setRunning] = useState(false);
+  /** Discord is signed in as this account, which hasn't been connected yet. */
+  const [newAccount, setNewAccount] = useState<string | null>(null);
   const [channel, setChannel] = useState<ChannelInfo | null>(null);
 
   useEffect(() => {
     async function check() {
       try {
-        const result = await invoke<{ state: DiscordState; discord_running: boolean }>("discord_rpc_connection_state");
+        const result = await invoke<{ state: DiscordState; discord_running: boolean; account_without_login: string | null }>(
+          "discord_rpc_connection_state",
+        );
         setState(result.state);
+        setNewAccount(result.account_without_login ?? null);
         setRunning(result.discord_running);
         setChannel(result.state === "InVoice" ? ((await invoke<ChannelInfo | null>("get_channel_info_command")) ?? null) : null);
       } catch {
@@ -146,7 +151,9 @@ function DiscordStatus() {
           ? undefined
           : state === "Idle"
             ? "Connected to Discord, not in a voice channel"
-            : running
+            : newAccount
+              ? `Discord is signed in as ${newAccount}, which isn't connected to d-scribe yet. Click to connect it in Settings. You only do this once per account.`
+              : running
               ? "Not connected. Click to connect in Settings."
               : "Discord isn't running. d-scribe connects when you start it. Click for the Discord settings."
       }
@@ -157,7 +164,7 @@ function DiscordStatus() {
         "Discord: idle"
       ) : (
         <button type="button" className="link-button" onClick={() => openSettings("discord")}>
-          Discord: {running ? "disconnected" : "not running"}
+          Discord: {newAccount ? `connect ${newAccount}` : running ? "disconnected" : "not running"}
         </button>
       )}
       {state === "InVoice" && rows.length > 0 && (

@@ -1,13 +1,80 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { setSetting, useSetting } from "../settingsStore";
 import { setStatus } from "../status";
+import "../components/Session.css";
 
 /** The d-scribe Discord app. Used when the Client ID field is empty. Only its App Testers can connect. */
 const SHARED_CLIENT_ID = "1477100857064689897";
 /** The d-scribe Discord server, where people ask to be added as App Testers (#request-access). Hidden while empty. */
 const ACCESS_REQUEST_URL = "https://discord.gg/WPvhz8x7SF";
+
+/** A Discord account d-scribe has a login for. */
+interface SavedAccount {
+  id: string;
+  username: string;
+  connected: boolean;
+}
+
+/** The accounts d-scribe can connect as. It follows whichever one is active in Discord. */
+function Accounts() {
+  const [accounts, setAccounts] = useState<SavedAccount[]>([]);
+  const [waiting, setWaiting] = useState<string | null>(null);
+
+  async function read() {
+    try {
+      setAccounts((await invoke<SavedAccount[] | null>("discord_accounts")) ?? []);
+      setWaiting((await invoke<{ account_without_login: string | null }>("discord_rpc_connection_state")).account_without_login ?? null);
+    } catch (e) {
+      console.error("Could not read the Discord accounts:", e);
+    }
+  }
+  useEffect(() => {
+    read();
+    const id = setInterval(read, 2000);
+    return () => clearInterval(id);
+  }, []);
+
+  async function forget(account: SavedAccount) {
+    try {
+      await invoke("forget_discord_account", { id: account.id });
+    } catch (e) {
+      setStatus(`Could not remove ${account.username}: ${e}`);
+    }
+    read();
+  }
+
+  return (
+    <>
+      {waiting && (
+        <div className="notice" role="note">
+          Discord is signed in as {waiting}, which isn&apos;t connected yet. Connect it with the button above.
+        </div>
+      )}
+      {accounts.length > 0 && (
+        <>
+          <h3 className="settings-subsection">Your accounts</h3>
+          <span className="field-hint">
+            If you switch between accounts in Discord, connect each of them once. d-scribe then follows the one you
+            switch to.
+          </span>
+          <ul className="account-list">
+            {accounts.map((a) => (
+              <li key={a.id}>
+                <span>{a.username || a.id}</span>
+                {a.connected && <span className="field-hint">Connected</span>}
+                <button type="button" onClick={() => forget(a)} aria-label={`Remove ${a.username || a.id}`}>
+                  Remove
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </>
+  );
+}
 
 /** Connecting to Discord, with the shared app or your own Client ID. */
 export function DiscordSettings() {
@@ -43,6 +110,7 @@ export function DiscordSettings() {
           Connect to Discord
         </button>
       </div>
+      <Accounts />
 
       <h3 className="settings-subsection">Your own Discord app</h3>
       <div className="form-group">

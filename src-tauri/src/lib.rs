@@ -14,7 +14,7 @@ mod transcription;
 mod tray;
 
 use audio::{start_audio_capture, stop_audio_capture, AudioCaptureHandle, AudioSources};
-use discord_rpc::{get_channel_info, is_rpc_connected, load_tokens, save_tokens, DiscordRpcClient};
+use discord_rpc::{get_channel_info, is_rpc_connected};
 use export::{export_srt, export_vtt};
 use log::warn;
 use paths::{app_data_dir, discord_tokens_path, models_dir};
@@ -99,8 +99,10 @@ impl Drop for Connecting {
     }
 }
 
+/// Nothing to reconnect: connected, connecting from Settings, or holding a connection for an
+/// account without a login (it closes when you switch accounts, and then it's time to try).
 fn discord_busy() -> bool {
-    is_rpc_connected() || CONNECTING.load(std::sync::atomic::Ordering::SeqCst) > 0
+    is_rpc_connected() || discord_rpc::account_without_login().is_some() || CONNECTING.load(std::sync::atomic::Ordering::SeqCst) > 0
 }
 
 #[tauri::command]
@@ -109,19 +111,36 @@ async fn discord_rpc_connect(
     client_id: String,
 ) -> Result<(), String> {
     let _connecting = Connecting::begin();
-    let client = DiscordRpcClient::new(client_id.clone());
     let (tx, rx) = mpsc::unbounded_channel();
     spawn_speaking_forwarder(rx);
-    let refresh_token = client.connect(tx).await?;
-    if let Some(refresh) = refresh_token {
-        let path = discord_tokens_path(&app)?;
-        save_tokens(
-            &path,
-            &discord_rpc::DiscordTokens {
-                client_id,
-                refresh_token: refresh,
-            },
-        )?;
+    discord_rpc::connect(&client_id, &discord_tokens_path(&app)?, tx).await
+}
+
+/// A Discord account d-scribe has a login for.
+#[derive(serde::Serialize)]
+struct SavedAccount {
+    id: String,
+    username: String,
+    /// d-scribe is connected as this one now.
+    connected: bool,
+}
+
+#[tauri::command]
+fn discord_accounts(app: tauri::AppHandle) -> Result<Vec<SavedAccount>, String> {
+    let now = discord_rpc::connected_account().map(|a| a.id);
+    let logins = discord_rpc::load_logins(&discord_tokens_path(&app)?)?;
+    Ok(logins
+        .into_iter()
+        .map(|(id, login)| SavedAccount { connected: now.as_ref() == Some(&id), username: login.username, id })
+        .collect())
+}
+
+/// Forgets an account's login, and disconnects if it's the one in use.
+#[tauri::command]
+fn forget_discord_account(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    discord_rpc::forget_login(&discord_tokens_path(&app)?, &id)?;
+    if discord_rpc::connected_account().is_some_and(|a| a.id == id) {
+        discord_rpc::disconnect();
     }
     Ok(())
 }
@@ -132,7 +151,8 @@ const RECONNECT_TICK: std::time::Duration = std::time::Duration::from_secs(2);
 const RECONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// Keeps d-scribe connected with the saved login for the life of the app: at startup, when
-/// Discord is started or restarted, and after the connection drops.
+/// Discord is started or restarted, after the connection drops, and when you switch accounts
+/// in Discord.
 fn spawn_discord_reconnect(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
         let mut retry = discord_rpc::Retry::default();
@@ -145,9 +165,10 @@ fn spawn_discord_reconnect(app: tauri::AppHandle) {
             }
             let attempt = tokio::time::timeout(RECONNECT_TIMEOUT, reconnect_discord(&app)).await;
             match attempt.unwrap_or_else(|_| Err("Discord did not answer".into())) {
-                Ok(true) => log::info!("[d-scribe] Reconnected to Discord"),
-                // No saved login: nothing to do until you connect in Settings.
-                Ok(false) => retry.failed(std::time::Instant::now()),
+                Ok(discord_rpc::Reconnected::Connected) => log::info!("[d-scribe] Reconnected to Discord"),
+                // The top bar says so; see `discord_busy`.
+                Ok(discord_rpc::Reconnected::NoLogin(_)) => {}
+                Ok(discord_rpc::Reconnected::NoLogins) => retry.failed(std::time::Instant::now()),
                 Err(e) => {
                     log::warn!("[d-scribe] Could not reconnect to Discord: {}", e);
                     retry.failed(std::time::Instant::now());
@@ -157,31 +178,10 @@ fn spawn_discord_reconnect(app: tauri::AppHandle) {
     });
 }
 
-/// Connects with the saved login, without a popup. False when there is none, or when a
-/// connection was made meanwhile.
-async fn reconnect_discord(app: &tauri::AppHandle) -> Result<bool, String> {
-    let path = discord_tokens_path(app)?;
-    let tokens = match load_tokens(&path)? {
-        Some(t) => t,
-        None => return Ok(false),
-    };
-    let client = DiscordRpcClient::new(tokens.client_id.clone());
-    // Discord rotates refresh tokens: save the new one before anything else can fail.
-    let (access_token, refresh) = client.refresh_tokens(&tokens.refresh_token).await?;
-    save_tokens(
-        &path,
-        &discord_rpc::DiscordTokens {
-            client_id: tokens.client_id,
-            refresh_token: refresh,
-        },
-    )?;
-    if discord_busy() {
-        return Ok(false);
-    }
+async fn reconnect_discord(app: &tauri::AppHandle) -> Result<discord_rpc::Reconnected, String> {
     let (tx, rx) = mpsc::unbounded_channel();
     spawn_speaking_forwarder(rx);
-    client.connect_with_access_token(tx, access_token).await?;
-    Ok(true)
+    discord_rpc::connect_saved(&discord_tokens_path(app)?, tx).await
 }
 
 #[tauri::command]
@@ -196,7 +196,9 @@ async fn discord_rpc_connection_state() -> Result<serde_json::Value, String> {
     let discord_running = discord_rpc::discord_running();
     Ok(serde_json::json!({
         "state": state,
-        "discord_running": discord_running
+        "discord_running": discord_running,
+        // Discord is signed in as an account that hasn't been connected yet.
+        "account_without_login": discord_rpc::account_without_login().map(|a| a.username),
     }))
 }
 
@@ -1189,6 +1191,8 @@ pub fn run() {
             storage_usage_command,
             discord_rpc_connect,
             discord_rpc_connection_state,
+            discord_accounts,
+            forget_discord_account,
             get_channel_info_command,
             start_recording,
             stop_recording,

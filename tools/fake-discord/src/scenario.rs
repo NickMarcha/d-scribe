@@ -122,4 +122,7 @@ pub enum Action {
     },
     /// Discord closes every connection (as when it quits or restarts for an update).
     Close,
+    /// You switch to another account in Discord: you leave the call, and every connection is
+    /// closed with "User logout". Logins of the account before it are refused until you switch back.
+    SwitchAccount { user: User },
 }

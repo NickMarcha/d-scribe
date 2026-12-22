@@ -57,13 +57,14 @@ A scenario is a JSON file. Everything is optional:
 - A member's `avatar` is a picture hash; the HTTP server answers every `/avatars/...png` and `/icons/...png` with a small PNG, and GET_GUILD points `icon_url` there, so d-scribe downloads pictures from the fake (it uses `DSCRIBE_DISCORD_API` as the CDN).
 - `voice` sets someone's `self_mute`, `self_deaf`, `mute` and `deaf` (left out means false); use your own id for yourself. Joining, leaving and `voice` send `VOICE_STATE_CREATE`, `DELETE` and `UPDATE` to connections subscribed to the channel.
 - `close` closes every connection, like Discord quitting or restarting for an update.
+- `switch_account` (with `user`: `id` and `username`) switches to another account, like Discord's account switcher: you leave the call, every connection is closed with "User logout", and logins of the account before it are refused ("Token does not match current user") until you switch back.
 - `deny_authorize` cancels the sign-in popup; `reject_tokens` refuses the saved login (as when it expired or was revoked).
 
 Examples are in `scenarios/`: `call.json` (a server call with overlapping speakers, a short interjection, someone joining and someone leaving), `dm.json`, and `discord-restarts.json`.
 
 ## Commands
 
-Type `help` while it runs: `status`, `join`, `leave`, `add ID NAME`, `remove ID`, `mute ID`, `unmute ID`, `speak ID [SECONDS]`, `say ID FILE.wav`, `close`, `deny on|off`, `reject on|off`, `replay`, `log`, `quit`.
+Type `help` while it runs: `status`, `join`, `leave`, `add ID NAME`, `remove ID`, `mute ID`, `unmute ID`, `speak ID [SECONDS]`, `say ID FILE.wav`, `close`, `switch ID NAME`, `deny on|off`, `reject on|off`, `replay`, `log`, `quit`.
 
 ## How close to Discord it is
 

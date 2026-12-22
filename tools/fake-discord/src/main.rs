@@ -5,7 +5,7 @@
 //! It prints the two environment variables to start d-scribe with, then plays the scenario
 //! once d-scribe has connected. Type `help` for commands to change the call by hand.
 
-use fake_discord::scenario::{Action, Channel, Member, Scenario};
+use fake_discord::scenario::{Action, Channel, Member, Scenario, User};
 use fake_discord::FakeDiscord;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -30,6 +30,7 @@ const HELP: &str = "Commands:
   speak ID [SECONDS]        someone talks (default 2 s)
   say ID FILE.wav           someone talks, playing a WAV clip
   close                     Discord closes every connection
+  switch ID NAME            switch to another account in Discord
   deny on|off               the next AUTHORIZE is cancelled
   reject on|off             tokens are refused
   replay                    run the scenario's timeline again
@@ -197,6 +198,7 @@ async fn console(fake: Arc<FakeDiscord>) {
             },
             ["say", id, file] => fake.apply(Action::Speak { user: id.to_string(), seconds: None, wav: Some(file.into()) }),
             ["close"] => fake.apply(Action::Close),
+            ["switch", id, name] => fake.apply(Action::SwitchAccount { user: User { id: id.to_string(), username: name.to_string() } }),
             ["deny", ..] => fake.set_deny_authorize(on(words.get(1))),
             ["reject", ..] => fake.set_reject_tokens(on(words.get(1))),
             ["replay"] => fake.restart_timeline(),
