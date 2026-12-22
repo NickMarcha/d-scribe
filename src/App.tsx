@@ -26,6 +26,7 @@ import {
 import { isRecording, onStopped, stopRecording, useRecorderEvents } from "./recorder";
 import { closeDoc, flushAll, listenForBackendChanges, setSaveErrorHandler } from "./recordings/docs";
 import { refreshRecordings } from "./recordings/list";
+import { useTranscriptionEvents } from "./transcribe";
 import { hostJobs, listenForInstalledChanges } from "./installed";
 import { listenForPeople } from "./people";
 import { listenForImages } from "./images";
@@ -43,6 +44,7 @@ function App() {
   const [ready, setReady] = useState(false);
 
   useRecorderEvents();
+  useTranscriptionEvents();
   useShortcuts();
   useAppEvents();
   useNarrowWindow();

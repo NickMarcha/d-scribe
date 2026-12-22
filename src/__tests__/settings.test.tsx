@@ -173,7 +173,7 @@ describe("downloads that finish while you are on another tab", () => {
     await openManageModels(user);
 
     expect(await screen.findByText(/No whisper.cpp found\./)).toBeInTheDocument();
-    expect(screen.getByText("sudo pacman -S whisper-cpp")).toBeInTheDocument();
+    expect(await screen.findByText(/install whisper\.cpp with your package manager/)).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "Installed whisper.cpp (not found)" })).toBeDisabled();
     expect(screen.queryByRole("button", { name: /Download .* engine/ })).not.toBeInTheDocument();
     expect(screen.queryByText(/CPU engine downloads by itself/)).not.toBeInTheDocument();

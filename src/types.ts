@@ -39,6 +39,8 @@ export interface SessionState {
   live_model?: string | null;
   /** Joins, leaves and mute changes, oldest first. */
   events?: CallEvent[];
+  /** The audio was deleted after a while (unsaved recordings); the transcript stays. */
+  audio_removed?: boolean;
 }
 
 /** Something that happened in the call, on the recording's clock. `voice` carries the mute flags. */

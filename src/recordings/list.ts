@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { createStore } from "../store";
 import { getSetting } from "../settingsStore";
-import type { ProjectMeta } from "../components/RecordingsOverview";
+import { placeLabel, type ProjectMeta } from "../components/RecordingsOverview";
 import { flushDoc, openPaths } from "./docs";
 import { allTabs, getWorkspace } from "../workspace/store";
 
@@ -9,21 +9,30 @@ import { allTabs, getWorkspace } from "../workspace/store";
 const recordings = createStore<ProjectMeta[]>([]);
 export const useRecordings = recordings.use;
 
+/** The title a recording shows in the list, by path. */
+export function recordingName(path: string) {
+  const p = recordings.get().find((r) => r.path === path);
+  return p ? p.title || placeLabel(p) : "a recording";
+}
+
 /** Retention for unsaved recordings, from Settings. */
 export async function retention() {
   return {
     days: (await getSetting<number>("recent_retention_days")) ?? 10,
     maxGb: (await getSetting<number>("recent_max_gb")) ?? 20,
+    /** 0: transcripts stay after their audio is deleted. */
+    textDays: (await getSetting<number>("recent_text_retention_days")) ?? 0,
   };
 }
 
-/** Deletes expired unsaved recordings (never one that is open or in a tab), then reads the list again. */
+/** Cleans up unsaved recordings (never one that is open or in a tab), then reads the list again. */
 export async function refreshRecordings() {
   try {
-    const { days, maxGb } = await retention();
+    const { days, maxGb, textDays } = await retention();
     await invoke("purge_recent_command", {
       retentionDays: days,
       maxBytes: Math.round(maxGb * 1024 ** 3),
+      textRetentionDays: textDays,
       // Open recordings and every recording in a tab, loaded or not.
       keepPaths: [
         ...openPaths(),

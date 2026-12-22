@@ -4,6 +4,8 @@
 // - Recordings live in `backend.projects`, keyed by path. load/save/stop_recording read and write it.
 // - Long jobs (downloads, transcription, AI) are "controlled": each call returns a promise the
 //   test settles through `backend.nextCall(cmd)` / `backend.pendingCalls(cmd)`.
+// - Transcriptions queue like in the backend (queue.rs): the one at the front shows up as a call to
+//   `transcribe_recording`, which isn't a command, and the next starts when it's settled.
 // - Every invoke is recorded in `backend.calls`.
 // - `backend.emit(event, payload)` delivers a backend event to `listen` handlers.
 
@@ -37,6 +39,7 @@ export interface SessionState {
   audio_paths: { loopback: string | null; microphone: string | null };
   ai_outputs?: { prompt_name: string; output: string; created_at: number }[];
   live_model?: string | null;
+  audio_removed?: boolean;
   events?: { at_ms: number; user_id: string; kind: "join" | "leave" | "voice"; self_mute?: boolean }[];
 }
 
@@ -75,7 +78,7 @@ export interface PendingCall<T = unknown> extends Call {
 /** Commands that return a promise the test settles. */
 export const DEFAULT_CONTROLLED = [
   "download_model_command",
-  "transcribe_recording",
+  "transcribe_segment",
   "run_ai_command",
   "download_engine_command",
 ];
@@ -120,8 +123,12 @@ export class FakeBackend {
   controlled: Set<string>;
   /** Returned by `stop_recording`. */
   nextRecording: SessionState | null = null;
-  /** Turns `stop_recording` reports as not transcribed yet (live transcription was on). */
-  nextUntranscribed: { start_ms: number; end_ms: number }[] = [];
+  /** Discord accounts d-scribe has a login for (`discord_accounts`). */
+  discordAccounts: { id: string; username: string; connected: boolean }[] = [];
+  /** Name of the account open in Discord, when d-scribe has no login for it. */
+  accountWithoutLogin: string | null = null;
+  /** The call in progress is being transcribed, so the queue waits. */
+  queuePaused = false;
   /** Why transcription can't start with a recording (the backend checks the model), or null. */
   startTranscribeError: string | null = null;
   /** Discord is open, though d-scribe isn't connected to it. */
@@ -133,6 +140,9 @@ export class FakeBackend {
   /** Per-command overrides; take precedence over the built-in handlers. */
   handlers: Record<string, (args: Args) => unknown> = {};
 
+  private waiting: Args[] = [];
+  private running: Args | null = null;
+  private failed: { args: Args; error: string }[] = [];
   private pending: PendingCall<any>[] = [];
   private waiters: { cmd: string; fn: () => boolean }[] = [];
   private listeners = new Map<number, { event: string; handler: number }>();
@@ -202,9 +212,9 @@ export class FakeBackend {
   }
 
   /**
-   * Finishes a `transcribe_recording` call the way the backend does: writes the texts into the
-   * recording on disk (matched to segments by time), announces it with `recording-changed`, and
-   * returns the texts placed.
+   * Finishes a `transcribe_recording` or `transcribe_segment` call the way the backend does:
+   * writes the texts into the recording on disk (matched to segments by time) and announces it
+   * with `recording-changed`.
    */
   completeTranscription(call: PendingCall<unknown>, texts: SegmentText[]) {
     const path = call.args.path as string;
@@ -220,12 +230,63 @@ export class FakeBackend {
         }
       }
       this.emit("recording-changed", { path, texts: placed });
+      if (call.cmd === "transcribe_recording") {
+        state.live_model = null;
+        this.emit("recording-changed", { path, texts: [], full: true });
+      }
     }
-    call.resolve(placed);
+    call.resolve(null);
   }
 
   resolveAll(cmd: string, value: unknown) {
     for (const p of this.pendingCalls(cmd)) p.resolve(clone(value));
+  }
+
+  // ---- transcription queue ------------------------------------------------------------------
+
+  queueView() {
+    return {
+      running: this.running && { path: this.running.path, model: this.running.modelId },
+      waiting: this.waiting.map((a) => a.path),
+      failed: this.failed.map((f) => ({ path: f.args.path, error: f.error })),
+      paused: !this.running && this.waiting.length > 0 && this.queuePaused,
+    };
+  }
+
+  private enqueue(args: Args) {
+    if (this.running?.path === args.path) throw "This recording is already being transcribed.";
+    this.failed = this.failed.filter((f) => f.args.path !== args.path);
+    this.waiting = [...this.waiting.filter((a) => a.path !== args.path), clone(args)];
+    this.workQueue();
+    return null;
+  }
+
+  private workQueue() {
+    const args = this.running || this.queuePaused ? undefined : this.waiting.shift();
+    if (args) {
+      this.running = args;
+      this.calls.push({ cmd: "transcribe_recording", args: clone(args) });
+      const done = (error?: unknown) => {
+        const cancelled = this.running !== args;
+        if (!cancelled) this.running = null;
+        if (!cancelled && error !== undefined) this.failed.push({ args, error: String(error) });
+        this.workQueue();
+        if (!cancelled && error === undefined) this.emit("transcription-finished", { path: args.path });
+      };
+      this.defer("transcribe_recording", args).then(() => done(), (e) => done(e));
+    }
+    this.emit("transcription-queue", this.queueView());
+  }
+
+  private cancel(path: string) {
+    this.waiting = this.waiting.filter((a) => a.path !== path);
+    this.failed = this.failed.filter((f) => f.args.path !== path);
+    if (this.running?.path === path) {
+      this.running = null;
+      for (const p of this.pendingCalls("transcribe_recording")) p.resolve(null);
+    }
+    this.workQueue();
+    return null;
   }
 
   // ---- events -------------------------------------------------------------------------------
@@ -257,7 +318,7 @@ export class FakeBackend {
     const path = this.autoSavePath(state);
     this.projects.set(path, clone(state));
     if (!this.saved.has(path)) this.saved.set(path, false);
-    return { path, state, untranscribed: this.nextUntranscribed };
+    return { path, state };
   }
 
   /** A setting changed in the other window: saved, and the store's change event sent. */
@@ -325,6 +386,7 @@ export class FakeBackend {
       guild_id: s.guild_id,
       channel_id: s.channel_id,
       transcribed: s.transcript_texts.some((t) => t?.trim()),
+      audio_removed: s.audio_removed ?? false,
       size_bytes: 1024 * 1024,
     };
   }
@@ -361,7 +423,12 @@ export class FakeBackend {
 
       // app
       case "discord_rpc_connection_state":
-        return { state: "Disconnected", discord_running: this.discordRunning };
+        return { state: "Disconnected", discord_running: this.discordRunning, account_without_login: this.accountWithoutLogin };
+      case "discord_accounts":
+        return clone(this.discordAccounts);
+      case "forget_discord_account":
+        this.discordAccounts = this.discordAccounts.filter((a) => a.id !== args.id);
+        return null;
       case "get_channel_info_command":
         return null;
       case "get_app_data_dir":
@@ -376,6 +443,16 @@ export class FakeBackend {
         return "C:\\fake\\d-scribe\\engines";
       case "storage_usage_command":
         return { recordingCount: this.projects.size, recordings: 0, unsaved: 0, models: 0, engines: 0 };
+
+      // transcription
+      case "enqueue_transcription":
+        return this.enqueue(args);
+      case "cancel_transcription":
+        return this.cancel(args.path);
+      case "retry_transcription":
+        return this.enqueue(this.failed.find((f) => f.args.path === args.path)!.args);
+      case "transcription_queue":
+        return this.queueView();
 
       // recordings
       case "purge_recent_command":

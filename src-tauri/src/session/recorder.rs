@@ -119,6 +119,9 @@ pub struct SessionState {
     /// Joins, leaves and mute changes, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub events: Vec<CallEvent>,
+    /// The audio was deleted after a while (unsaved recordings); the transcript stays.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub audio_removed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -441,6 +444,7 @@ pub fn stop_session(audio_paths: SessionAudioPaths) -> Option<SessionState> {
             ai_outputs: Vec::new(),
             live_model: None,
             events: session.events,
+            audio_removed: false,
         })
     } else {
         None

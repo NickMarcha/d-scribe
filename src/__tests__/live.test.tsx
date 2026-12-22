@@ -2,7 +2,7 @@
 // can't run, and the turns it hadn't reached finished after Stop.
 
 import { describe, expect, it } from "vitest";
-import { baseSettings, defaultBackend, recordingC, recordingPath } from "./fakeBackend";
+import { baseSettings, defaultBackend, recordingC } from "./fakeBackend";
 import { act, renderApp, screen, waitFor } from "./ui";
 
 const SWITCH = { name: "Transcribe while recording" };
@@ -102,28 +102,6 @@ describe("transcribe while recording", () => {
     await startRecording(backend);
     expect(screen.getByRole("switch", SWITCH)).not.toBeChecked();
     expect(screen.getByText("Not transcribing while recording: The base.en model isn't downloaded.")).toBeInTheDocument();
-  });
-
-  it("Stop finishes the turns it hadn't reached, with the live model", async () => {
-    const backend = defaultBackend();
-    const user = await startRecording(backend);
-    backend.nextUntranscribed = [{ start_ms: 0, end_ms: 3000 }];
-
-    await user.click(screen.getByRole("button", { name: "Stop recording" }));
-    const call = await backend.nextCall("transcribe_recording");
-    expect(call.args).toMatchObject({
-      path: recordingPath(recordingC().session_id),
-      modelId: "base.en",
-      only: [{ start_ms: 0, end_ms: 3000 }],
-    });
-  });
-
-  it("Stop with nothing left to transcribe starts no job", async () => {
-    const backend = defaultBackend();
-    const user = await startRecording(backend);
-    await user.click(screen.getByRole("button", { name: "Stop recording" }));
-    await waitFor(() => expect(backend.callsTo("stop_recording")).toHaveLength(1));
-    expect(backend.callsTo("transcribe_recording")).toHaveLength(0);
   });
 
   it("the Discord status opens the Discord settings while disconnected", async () => {

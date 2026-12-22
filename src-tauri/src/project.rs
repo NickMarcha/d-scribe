@@ -2,6 +2,7 @@
 //! (segments, transcript, title, saved flag, AI results) and the audio files.
 
 use crate::paths;
+use crate::queue::{Job, SegmentKey};
 use crate::session::SessionState;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -20,6 +21,9 @@ struct ProjectFile {
     /// Saved recordings are kept until deleted; unsaved ones are removed by `purge_old_recent`.
     #[serde(default)]
     saved: bool,
+    /// Waiting to be transcribed, or partly done; gone when finished (see `queue.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    transcription: Option<Job>,
 }
 
 fn read_project_file(path: &Path) -> Option<ProjectFile> {
@@ -87,6 +91,31 @@ pub fn place_texts(path: &Path, texts: &[SegmentText]) -> Result<Vec<SegmentText
     Ok(placed)
 }
 
+/// Sets or clears the recording's transcription job.
+pub fn set_job(path: &Path, job: Option<&Job>) -> Result<(), String> {
+    patch_project(path, |file| {
+        file.transcription = job.cloned();
+        Ok(())
+    })
+}
+
+pub fn job(path: &Path) -> Option<Job> {
+    read_project_file(path)?.transcription
+}
+
+/// After every text was replaced: the model used while recording no longer matters.
+pub fn clear_live_model(path: &Path) -> Result<(), String> {
+    patch_project(path, |file| {
+        file.state.live_model = None;
+        Ok(())
+    })
+}
+
+/// The turns of a recording, by time.
+pub fn segment_keys(state: &SessionState) -> Vec<SegmentKey> {
+    state.segments.iter().map(|s| SegmentKey { start_ms: s.start_ms, end_ms: s.end_ms }).collect()
+}
+
 /// Audio path as stored: just the file name when it sits in the recording's folder.
 fn relative_to(dir: &Path, audio: &Option<String>) -> Option<String> {
     audio.as_ref().map(|a| {
@@ -106,14 +135,14 @@ fn folder_of(path: &Path) -> Result<&Path, String> {
     path.parent().ok_or_else(|| "Invalid recording path".to_string())
 }
 
-/// Writes `state` to `path`, keeping the saved flag already on disk.
+/// Writes `state` to `path`, keeping the saved flag and the transcription job already on disk.
 pub fn save_project(path: &Path, state: &SessionState) -> Result<(), String> {
     let dir = folder_of(path)?;
     let mut state = state.clone();
     state.audio_paths.loopback = relative_to(dir, &state.audio_paths.loopback);
     state.audio_paths.microphone = relative_to(dir, &state.audio_paths.microphone);
     if !path.exists() {
-        return write_project_file(path, &ProjectFile { state, saved: false });
+        return write_project_file(path, &ProjectFile { state, saved: false, transcription: None });
     }
     patch_project(path, |file| {
         file.state = state;
@@ -195,43 +224,85 @@ pub fn project_files(app: &tauri::AppHandle) -> Result<Vec<PathBuf>, String> {
     Ok(files)
 }
 
-/// Delete unsaved recordings: first those older than `retention_days`, then the oldest until
-/// the rest fit in `max_bytes` (0 = no size limit). Recordings at `keep_paths` (open in the
-/// app) are never deleted.
-pub fn purge_old_recent(
-    app: &tauri::AppHandle,
-    retention_days: u64,
-    max_bytes: u64,
-    keep_paths: &[String],
-) -> Result<u32, String> {
-    let cutoff = (chrono::Utc::now() - chrono::Duration::days(retention_days as i64)).timestamp() as u64;
-    // (created_at, size, path), newest first
-    let mut entries: Vec<(u64, u64, PathBuf)> = Vec::new();
-    for path in project_files(app)? {
+/// How long unsaved recordings stay, from Settings.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    /// Audio is deleted after this many days.
+    pub audio_days: u64,
+    /// Audio is deleted sooner, oldest first, when unsaved recordings use more than this (0 = no limit).
+    pub max_bytes: u64,
+    /// Transcripts left without audio are deleted after this many days (0 = never).
+    pub text_days: u64,
+}
+
+/// Cleans up unsaved recordings. When the audio's time is up, a recording with a transcript
+/// keeps it and loses only the audio; one without goes completely. Recordings at `keep_paths`
+/// (open in the app) and those waiting to be transcribed are left alone. Returns how many
+/// recordings changed.
+pub fn purge_old_recent(app: &tauri::AppHandle, limits: Limits, keep_paths: &[String]) -> Result<u32, String> {
+    Ok(purge(project_files(app)?, limits, keep_paths, chrono::Utc::now().timestamp() as u64))
+}
+
+fn purge(files: Vec<PathBuf>, limits: Limits, keep_paths: &[String], now: u64) -> u32 {
+    let older = |created: u64, days: u64| created < now.saturating_sub(days * 24 * 3600);
+    let mut entries: Vec<(ProjectFile, u64, PathBuf)> = Vec::new();
+    for path in files {
         if keep_paths.iter().any(|k| Path::new(k) == path) {
             continue;
         }
         let Some(file) = read_project_file(&path) else { continue };
-        if file.saved {
+        let waiting = file.transcription.as_ref().is_some_and(|j| j.error.is_none());
+        if file.saved || waiting {
             continue;
         }
-        entries.push((file.state.created_at, folder_size(folder_of(&path)?), path));
+        let Ok(dir) = folder_of(&path) else { continue };
+        let size = folder_size(dir);
+        entries.push((file, size, path));
     }
-    entries.sort_by(|a, b| b.0.cmp(&a.0));
+    // Newest first, so the oldest go when space runs out.
+    entries.sort_by(|a, b| b.0.state.created_at.cmp(&a.0.state.created_at));
 
-    let mut purged = 0u32;
+    let mut changed = 0u32;
     let mut total = 0u64;
-    for (created, size, path) in entries {
-        let over_size = max_bytes > 0 && total + size > max_bytes;
-        if created < cutoff || over_size {
-            if delete_project(app, &path).is_ok() {
-                purged += 1;
+    for (file, size, path) in entries {
+        let created = file.state.created_at;
+        let text_expired = limits.text_days > 0 && older(created, limits.text_days);
+        let audio_expired = older(created, limits.audio_days) || (limits.max_bytes > 0 && total + size > limits.max_bytes);
+        let result = if file.state.audio_removed {
+            if !text_expired {
+                continue;
             }
-        } else {
+            folder_of(&path).and_then(|dir| std::fs::remove_dir_all(dir).map_err(|e| e.to_string()))
+        } else if !audio_expired {
             total += size;
+            continue;
+        } else if has_text(&file.state) && !text_expired {
+            remove_audio(&path)
+        } else {
+            folder_of(&path).and_then(|dir| std::fs::remove_dir_all(dir).map_err(|e| e.to_string()))
+        };
+        match result {
+            Ok(()) => changed += 1,
+            Err(e) => log::warn!("[recordings] Could not clean up {}: {}", path.display(), e),
         }
     }
-    Ok(purged)
+    changed
+}
+
+/// Deletes a recording's audio files and keeps its transcript.
+fn remove_audio(path: &Path) -> Result<(), String> {
+    let dir = folder_of(path)?;
+    for name in [OTHERS_AUDIO, YOU_AUDIO] {
+        match std::fs::remove_file(dir.join(name)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+            _ => {}
+        }
+    }
+    patch_project(path, |file| {
+        file.state.audio_paths = Default::default();
+        file.state.audio_removed = true;
+        Ok(())
+    })
 }
 
 /// Metadata for the recordings overview.
@@ -260,7 +331,13 @@ pub struct ProjectMeta {
     pub guild_id: Option<String>,
     pub channel_id: Option<String>,
     pub transcribed: bool,
+    /// Only the transcript is left; the audio was deleted.
+    pub audio_removed: bool,
     pub size_bytes: u64,
+}
+
+fn has_text(state: &SessionState) -> bool {
+    state.transcript_texts.iter().any(|t| !t.trim().is_empty())
 }
 
 /// Recording length: from the others WAV (16 kHz mono 16-bit = 32 bytes/ms), else the last segment end.
@@ -320,7 +397,8 @@ pub fn list_projects_with_meta(app: &tauri::AppHandle) -> Result<Vec<ProjectMeta
             speaker_ids,
             guild_id: s.guild_id.clone(),
             channel_id: s.channel_id.clone(),
-            transcribed: s.transcript_texts.iter().any(|t| !t.trim().is_empty()),
+            transcribed: has_text(&s),
+            audio_removed: s.audio_removed,
             size_bytes: folder_size(dir),
             title: s.title,
             guild_name: s.guild_name,
@@ -476,5 +554,82 @@ mod tests {
         for (i, (a, _)) in segments.iter().enumerate() {
             assert_eq!(state.transcript_texts[i], a.to_string());
         }
+    }
+
+    const DAY: u64 = 24 * 3600;
+    const NOW: u64 = 1000 * DAY;
+
+    /// A recording made `days` ago with 1000 bytes in each audio file.
+    fn recording(days: u64, text: &str) -> PathBuf {
+        let path = temp_project();
+        let dir = path.parent().unwrap().to_path_buf();
+        let mut state = state_with(&[(0, 1000)]);
+        state.created_at = NOW - days * DAY - 60;
+        state.transcript_texts = vec![text.to_string()];
+        state.audio_paths.loopback = Some(dir.join(OTHERS_AUDIO).to_string_lossy().into_owned());
+        state.audio_paths.microphone = Some(dir.join(YOU_AUDIO).to_string_lossy().into_owned());
+        for name in [OTHERS_AUDIO, YOU_AUDIO] {
+            std::fs::write(dir.join(name), [0u8; 1000]).unwrap();
+        }
+        save_project(&path, &state).unwrap();
+        path
+    }
+
+    fn has_audio(path: &Path) -> bool {
+        path.with_file_name(OTHERS_AUDIO).exists() || path.with_file_name(YOU_AUDIO).exists()
+    }
+
+    const LIMITS: Limits = Limits { audio_days: 10, max_bytes: 0, text_days: 0 };
+
+    #[test]
+    fn the_transcript_stays_when_the_audio_expires() {
+        let old = recording(11, "hello");
+        let silent = recording(11, "");
+        let fresh = recording(9, "hello");
+        let saved = recording(11, "hello");
+        set_project_saved(&saved, true).unwrap();
+        let open = recording(11, "hello");
+        let all = vec![old.clone(), silent.clone(), fresh.clone(), saved.clone(), open.clone()];
+        let keep = [open.to_string_lossy().into_owned()];
+
+        assert_eq!(purge(all.clone(), LIMITS, &keep, NOW), 2);
+        assert!(!has_audio(&old));
+        let state = load_project(&old).unwrap();
+        assert!(state.audio_removed && state.audio_paths.loopback.is_none());
+        assert_eq!(state.transcript_texts, ["hello"]);
+        assert!(!silent.parent().unwrap().exists(), "nothing to keep without a transcript");
+        assert!([&fresh, &saved, &open].iter().all(|p| has_audio(p)));
+
+        // Nothing more to do the next time, however old, unless transcripts expire too.
+        assert_eq!(purge(vec![old.clone()], LIMITS, &[], NOW + 500 * DAY), 0);
+        let limits = Limits { text_days: 30, ..LIMITS };
+        assert_eq!(purge(vec![old.clone()], limits, &[], NOW), 0);
+        assert_eq!(purge(vec![old.clone()], limits, &[], NOW + 20 * DAY), 1);
+        assert!(!old.parent().unwrap().exists());
+    }
+
+    #[test]
+    fn running_out_of_space_takes_the_oldest_audio_first() {
+        let newer = recording(1, "hello");
+        let older = recording(2, "hello");
+        let limits = Limits { max_bytes: 4000, ..LIMITS };
+        assert_eq!(purge(vec![older.clone(), newer.clone()], limits, &[], NOW), 1);
+        assert!(has_audio(&newer) && !has_audio(&older));
+        assert!(older.exists());
+    }
+
+    #[test]
+    fn a_recording_waiting_to_be_transcribed_keeps_its_audio() {
+        let path = recording(11, "");
+        let mut job = Job::new("medium.en".into(), None, None, None);
+        set_job(&path, Some(&job)).unwrap();
+        // The window saving its copy doesn't drop the job.
+        save_project(&path, &load_project(&path).unwrap()).unwrap();
+        assert_eq!(purge(vec![path.clone()], LIMITS, &[], NOW), 0);
+        assert!(has_audio(&path));
+        // One that failed doesn't hold on to it forever.
+        job.error = Some("no model".into());
+        set_job(&path, Some(&job)).unwrap();
+        assert_eq!(purge(vec![path.clone()], LIMITS, &[], NOW), 1);
     }
 }

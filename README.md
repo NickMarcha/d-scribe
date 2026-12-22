@@ -19,7 +19,7 @@ It's a personal project, so expect rough edges.
 - Read, search, fix and re-transcribe the transcript. Click a line to hear it.
 - Talk time and words per minute per person, subtitle export (SRT, VTT), and summaries with an AI tool you already use.
 - Can record automatically when you join a call with someone, from the tray, and start with Windows.
-- Each call is a plain folder on your PC. Unsaved calls are cleaned up after a while; saved ones are kept.
+- Each call is a plain folder on your PC. The audio of unsaved calls is cleaned up after a while and the transcript stays; saved calls keep both.
 
 ## Using d-scribe
 

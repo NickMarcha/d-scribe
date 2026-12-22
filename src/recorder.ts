@@ -5,7 +5,6 @@ import { createStore } from "./store";
 import { getSetting } from "./settingsStore";
 import { setStatus } from "./status";
 import { transcriptionBlocker, type Blocker } from "./blockers";
-import { transcribe } from "./transcribe";
 import { DEFAULT_LANGUAGE_SLOTS, liveModelOf, type LanguageSlot, type SessionSegment, type SessionState } from "./types";
 
 /** Transcribing while recording (the backend's `LiveState`). */
@@ -61,8 +60,6 @@ export const textKey = (s: { start_ms: number; end_ms: number }) => `${s.start_m
 export interface Stopped {
   path: string;
   state: SessionState;
-  /** Turns live transcription hadn't done when it stopped (empty when it was off). */
-  untranscribed: { start_ms: number; end_ms: number }[];
 }
 
 /** Told about a stopped recording before the recorder state changes, so screens can still tell where you were. */
@@ -116,8 +113,8 @@ export async function setLive(on: boolean): Promise<Blocker | null> {
 }
 
 /**
- * Stops and saves the recording (the backend writes `recording.json` before this returns). If
- * transcription was on, the turns it hadn't reached are finished right after.
+ * Stops and saves the recording (the backend writes `recording.json` before this returns, and
+ * queues what is left to transcribe).
  */
 export async function stopRecording(): Promise<Stopped | null> {
   setStatus("Stopping...");
@@ -133,17 +130,10 @@ export async function stopRecording(): Promise<Stopped | null> {
   return stopped;
 }
 
-/** A recording stopped (by you or by auto-record): tell the screens, then finish its transcript. */
+/** A recording stopped (by you or by auto-record): tell the screens. */
 function finished(stopped: Stopped | null) {
-  const slot = recorder.get().slot;
   if (stopped) stopListeners.forEach((fn) => fn(stopped!));
   recorder.set(IDLE);
-  if (stopped && slot && stopped.untranscribed.length > 0) {
-    const { path, untranscribed } = stopped;
-    transcribe(path, slot, { only: untranscribed, modelId: liveModelOf(slot) }).catch((e) =>
-      setStatus(`Could not finish the transcript: ${e}`),
-    );
-  }
 }
 
 /** The backend's recording in progress (`recording_in_progress`). */

@@ -101,9 +101,12 @@ mod tests {
         (reader.spec(), samples)
     }
 
+    /// A recorder whose clock hasn't started, so only what a test writes or pads is in the file
+    /// (with `Instant::now()`, creating the file on a busy machine takes long enough to pad).
     fn create(path: &Path) -> (WavRecorder, Arc<AtomicU64>) {
         let flushed = Arc::new(AtomicU64::new(0));
-        (WavRecorder::create(path, Instant::now(), flushed.clone()).unwrap(), flushed)
+        let later = Instant::now() + std::time::Duration::from_secs(3600);
+        (WavRecorder::create(path, later, flushed.clone()).unwrap(), flushed)
     }
 
     #[test]
@@ -150,7 +153,8 @@ mod tests {
     #[test]
     fn finish_pads_to_wall_clock() {
         let path = temp_wav("c.wav");
-        let (rec, flushed) = create(&path);
+        let flushed = Arc::new(AtomicU64::new(0));
+        let rec = WavRecorder::create(&path, Instant::now(), flushed.clone()).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(50));
         rec.finish().unwrap();
         let (_, samples) = read(&path);

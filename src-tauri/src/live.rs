@@ -47,8 +47,9 @@ struct Current {
     texts: Arc<Mutex<HashMap<Key, String>>>,
     /// Set to stop the running follower.
     follower: Option<Arc<AtomicBool>>,
-    /// The model last switched on.
+    /// The model last switched on, and its language.
     model: Option<String>,
+    language: Option<String>,
     state: LiveState,
 }
 
@@ -85,6 +86,7 @@ pub fn recording_started(app: &tauri::AppHandle, tracks: Tracks) {
         texts: Arc::default(),
         follower: None,
         model: None,
+        language: None,
         state,
     });
 }
@@ -94,21 +96,22 @@ pub struct Outcome {
     pub texts: HashMap<Key, String>,
     /// Transcription was on when the recording stopped, so the rest should be finished.
     pub was_on: bool,
-    /// The model it used, if it was ever on.
+    /// The model it used, if it was ever on, and its language.
     pub model: Option<String>,
+    pub language: Option<String>,
 }
 
 /// The recording stopped: stops the follower and hands over the texts.
 pub fn recording_stopped(app: &tauri::AppHandle) -> Outcome {
     let Some(current) = CURRENT.lock().unwrap().take() else {
-        return Outcome { texts: HashMap::new(), was_on: false, model: None };
+        return Outcome { texts: HashMap::new(), was_on: false, model: None, language: None };
     };
     if let Some(stop) = &current.follower {
         stop.store(true, Ordering::SeqCst);
     }
     emit_state(app, &LiveState::default());
     let texts = current.texts.lock().unwrap().clone();
-    Outcome { texts, was_on: current.state.on, model: current.model }
+    Outcome { texts, was_on: current.state.on, model: current.model, language: current.language }
 }
 
 pub fn state() -> LiveState {
@@ -127,6 +130,7 @@ pub fn set(app: &tauri::AppHandle, on: bool, model_id: &str, language: Option<St
     current.state = LiveState { on, starting: on, ..LiveState::default() };
     if on {
         current.model = Some(model_id.to_string());
+        current.language = language.clone();
     }
     if let Some(model) = model {
         let stop = Arc::new(AtomicBool::new(false));

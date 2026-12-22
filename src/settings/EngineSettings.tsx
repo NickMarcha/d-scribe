@@ -15,10 +15,10 @@ import {
 
 type Download = Exclude<Kind, "system">;
 
-const ENGINES: { kind: Download; label: string; size: string }[] = [
+const ENGINES: { kind: Download; label: string; size: string; linuxSize?: string }[] = [
   { kind: "cuda", label: "NVIDIA GPU", size: "650 MB" },
-  { kind: "vulkan", label: "GPU (Vulkan)", size: "19 MB" },
-  { kind: "cpu", label: "CPU", size: "8 MB" },
+  { kind: "vulkan", label: "GPU (Vulkan)", size: "19 MB", linuxSize: "20 MB" },
+  { kind: "cpu", label: "CPU", size: "8 MB", linuxSize: "10 MB" },
 ];
 
 const SYSTEM_LABEL = "Installed whisper.cpp";
@@ -116,7 +116,7 @@ export function EngineSettings() {
   const offered = ENGINES.filter((e) => engine.available.includes(e.kind));
   const gpuEngines = offered.filter((e) => e.kind !== "cpu");
   const noDriver = gpuEngines.filter((e) => !hasDriver(e.kind));
-  // Nothing to download here (Linux for now): the only engine is an installed whisper.cpp.
+  // Nothing to download for this system: the only engine is an installed whisper.cpp.
   const systemOnly = engine.systemSupported && offered.length === 0;
 
   return (
@@ -147,11 +147,17 @@ export function EngineSettings() {
               : choice === "auto"
                 ? "In use: none yet. The CPU engine downloads by itself the first time you transcribe."
                 : `The ${labelOf(choice as Kind)} engine is not installed. Download it below or pick another engine.`}{" "}
-        {engine.systemSupported ? (
+        {systemOnly ? (
           <>
-            To transcribe on this computer, install whisper.cpp with your package manager. On Arch:{" "}
-            <code>sudo pacman -S whisper-cpp</code>, plus <code>ggml-vulkan</code> to use a graphics card (or{" "}
-            <code>ggml-cuda</code> on a recent NVIDIA card). d-scribe finds it without a restart.
+            To transcribe on this computer, install whisper.cpp with your package manager. d-scribe finds it without a
+            restart.
+          </>
+        ) : engine.systemSupported ? (
+          <>
+            On a graphics card, transcribing is about 10 times faster with large models: the Vulkan engine runs on
+            AMD, Intel and NVIDIA. If an engine gives errors or wrong text, pick CPU here. d-scribe also uses
+            whisper.cpp from your package manager, on Arch <code>whisper-cpp</code> with <code>ggml-vulkan</code> or{" "}
+            <code>ggml-cuda</code>.
           </>
         ) : (
           <>
@@ -177,7 +183,7 @@ export function EngineSettings() {
               onClick={() => download(e.kind)}
               disabled={downloading != null || !hasDriver(e.kind)}
             >
-              {downloading === e.kind ? `Downloading ${e.label} engine...` : `Download ${e.label} engine (${e.size})`}
+              {downloading === e.kind ? `Downloading ${e.label} engine...` : `Download ${e.label} engine (${(engine.systemSupported && e.linuxSize) || e.size})`}
             </button>
           ),
         )}

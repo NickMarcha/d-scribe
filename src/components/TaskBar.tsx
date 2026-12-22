@@ -1,4 +1,5 @@
 import { timeLeftMs, useTasks, type Task } from "../tasks";
+import { cancelTranscription } from "../transcribe";
 import "./TaskBar.css";
 
 function formatMb(bytes: number) {
@@ -40,6 +41,16 @@ export function TaskBar() {
               {progressText(t)}
               {pct != null && ` (${Math.floor(pct)}%)`}
               {left != null && `, ${formatTimeLeft(left)}`}
+              {t.cancelPath && (
+                <button
+                  type="button"
+                  className="link-button task-cancel"
+                  onClick={() => cancelTranscription(t.cancelPath!)}
+                  title="Stop transcribing. The text so far stays."
+                >
+                  Stop
+                </button>
+              )}
             </span>
           </div>
         );

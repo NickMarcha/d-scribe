@@ -47,6 +47,10 @@
   }
 }
 
+.task-cancel {
+  margin-left: 8px;
+}
+
 .task-text {
   font-family: var(--font-mono);
   font-size: 12px;

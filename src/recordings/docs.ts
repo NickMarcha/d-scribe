@@ -178,9 +178,15 @@ export function placeTexts(state: SessionState, texts: SegmentText[]): SessionSt
  * recording takes them too, as an undo step, and saves them with your edits.
  */
 export function listenForBackendChanges() {
-  return listen<{ path: string; texts: SegmentText[] }>("recording-changed", (e) => {
+  return listen<{ path: string; texts: SegmentText[]; full?: boolean }>("recording-changed", (e) => {
     const doc = docs.get(e.payload.path);
-    if (!doc || e.payload.texts.length === 0) return;
+    if (!doc) return;
+    // The whole transcript was replaced, so what live transcription used no longer matters.
+    if (e.payload.full && doc.state.live_model) {
+      doc.state = { ...doc.state, live_model: null };
+      changed(e.payload.path, doc);
+    }
+    if (e.payload.texts.length === 0) return;
     pushUndo(doc);
     doc.state = placeTexts(doc.state, e.payload.texts);
     changed(e.payload.path, doc);

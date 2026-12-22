@@ -49,11 +49,15 @@ hound = "3"
 chrono = "0.4"
 whisper-rs = { version = "0.4", optional = true }
 vosk = { version = "0.3", optional = true }
-zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
+zip = { version = "2", default-features = false, features = ["deflate"] }
 sysinfo = { version = "0.38.4", default-features = false, features = ["system"] }
 wasapi = "0.22"
+
+[target.'cfg(not(windows))'.dependencies]
+flate2 = "1"
+tar = { version = "0.4", default-features = false }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-autostart = "2"

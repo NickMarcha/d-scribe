@@ -1,85 +1,128 @@
+import { useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { createStore } from "./store";
-import { getSetting } from "./settingsStore";
-import { bytesProgress, runTask } from "./tasks";
+import { bytesProgress, endTask, runTask, startTask, updateTask } from "./tasks";
 import { refreshEngineStatus } from "./installed";
-import { change, flushDoc } from "./recordings/docs";
-import type { LanguageSlot, SegmentText } from "./types";
+import { flushDoc } from "./recordings/docs";
+import { refreshRecordings, recordingName } from "./recordings/list";
+import { setStatus } from "./status";
+import type { LanguageSlot } from "./types";
 
 type Key = { start_ms: number; end_ms: number };
 
 /**
- * Transcription jobs. One whisper run at a time: a second would only slow the first down. The
- * backend writes the texts into the recording itself, so a job finishes into it whether it's
- * open or not (see `recording-changed` in recordings/docs.ts).
+ * Transcription. The queue lives in the backend (`queue.rs`), one recording at a time, and goes
+ * on after a restart; this mirrors it and shows the running one in the task bar. The backend
+ * writes the texts into the recording itself, so a job finishes into it whether it's open or
+ * not (see `recording-changed` in recordings/docs.ts).
  */
-export interface Running {
-  path: string;
-  /** The one segment being re-transcribed, or null for the whole recording (or several turns). */
-  segment: Key | null;
+export interface Queue {
+  running: { path: string; model: string } | null;
+  /** Paths, next one first. */
+  waiting: string[];
+  failed: { path: string; error: string }[];
+  /** Waiting until the call in progress is no longer being transcribed. */
+  paused: boolean;
 }
 
-const running = createStore<Running | null>(null);
-export const useTranscribing = running.use;
+const EMPTY: Queue = { running: null, waiting: [], failed: [], paused: false };
+const queue = createStore<Queue>(EMPTY);
+export const useQueue = queue.use;
 
-/** "medium.en", or the model name on its remote source. */
-async function modelLabel(id: string) {
-  const registry = (await getSetting<{ id: string; type: string; modelName?: string }[]>("model_registry")) ?? [];
-  const entry = registry.find((m) => m.id === id);
-  return entry?.type === "remote" && entry.modelName ? entry.modelName : id;
+/** The one turn being transcribed again, which doesn't go through the queue. */
+const segment = createStore<{ path: string; segment: Key } | null>(null);
+export const useSegmentRun = segment.use;
+
+const TASK = "transcribe";
+
+function taskLabel(q: Queue) {
+  const more = q.waiting.length > 0 ? `, ${q.waiting.length} more waiting` : "";
+  return `Transcribing ${recordingName(q.running!.path)} with ${q.running!.model}${more}`;
 }
 
-/**
- * Transcribes the recording at `path` with the language's regular model. With `segment`, only
- * that turn; with `only`, those turns (what live transcription didn't reach). Throws the
- * backend's reason when it can't run.
- */
-export async function transcribe(
-  path: string,
-  slot: LanguageSlot,
-  opts: { segment?: Key; only?: Key[]; modelId?: string } = {},
-): Promise<SegmentText[]> {
-  if (running.get()) throw new Error("A transcription is already running");
-  const modelId = opts.modelId || slot.regularModel;
-  const englishModelId = opts.segment || opts.only ? undefined : slot.englishModel;
-  const segment = opts.segment ? { start_ms: opts.segment.start_ms, end_ms: opts.segment.end_ms } : null;
-  const only = segment ? [segment] : (opts.only ?? null);
-  running.set({ path, segment });
-  try {
-    // The backend reads the recording from disk, so save edits first (a split segment, say).
-    await flushDoc(path);
-    const args = {
-      path,
-      modelId,
-      englishModelId: englishModelId ?? null,
-      languageCode: slot.languageCode,
-      only,
+function show(q: Queue) {
+  const before = queue.get();
+  queue.set(q);
+  if (!q.running) {
+    endTask(TASK);
+    return;
+  }
+  const { path } = q.running;
+  // The next recording starts from nothing.
+  if (path !== before.running?.path) startTask(TASK, taskLabel(q));
+  updateTask(TASK, { label: taskLabel(q), cancelPath: path });
+}
+
+/** Follows the backend's queue. Used once, by the main window. */
+export function useTranscriptionEvents() {
+  useEffect(() => {
+    const offs = [
+      listen<Queue>("transcription-queue", (e) => show(e.payload)),
+      listen<{ done: number; total: number }>("transcribe-progress", ({ payload }) => {
+        if (queue.get().running) updateTask(TASK, { done: payload.done, total: payload.total, unit: "items", label: taskLabel(queue.get()) });
+      }),
+      listen<{ kind: string; bytesDownloaded: number; totalBytes: number | null }>("engine-download-progress", ({ payload }) => {
+        // The first transcription downloads the CPU engine.
+        if (queue.get().running && payload.kind === "cpu") updateTask(TASK, { ...bytesProgress(payload), label: "Downloading the transcription engine" });
+      }),
+      listen<{ path: string }>("transcription-finished", ({ payload }) => {
+        setStatus(`Transcription of ${recordingName(payload.path)} is done.`);
+        refreshRecordings();
+        refreshEngineStatus().catch((e) => console.error("Could not read engines:", e));
+      }),
+    ];
+    invoke<Queue | null>("transcription_queue")
+      .then((q) => q && show(q))
+      .catch((e) => console.error("Could not read the transcription queue:", e));
+    return () => {
+      offs.forEach((p) => p.then((off) => off()));
+      show(EMPTY);
     };
-    if (segment) return await invoke<SegmentText[]>("transcribe_recording", args);
-    const main = await modelLabel(modelId);
-    const models = englishModelId && englishModelId !== modelId ? `${main}, ${await modelLabel(englishModelId)} for English` : main;
-    const remote = main !== modelId;
-    const texts = await runTask(
-      "transcribe",
-      opts.only ? `Finishing the transcript with ${models}` : remote ? `Starting ${models}` : `Loading ${models}`,
+  }, []);
+}
+
+/** Queues the whole recording, with the language's regular model. */
+export async function transcribe(path: string, slot: LanguageSlot) {
+  // The backend reads the recording from disk, so save edits first (a split segment, say).
+  await flushDoc(path);
+  await invoke("enqueue_transcription", {
+    path,
+    modelId: slot.regularModel,
+    englishModelId: slot.englishModel || null,
+    languageCode: slot.languageCode,
+  });
+}
+
+/** Takes a recording out of the queue, stops it if it's running, or dismisses its error. */
+export function cancelTranscription(path: string) {
+  invoke("cancel_transcription", { path }).catch((e) => setStatus(`Could not cancel: ${e}`));
+}
+
+export function retryTranscription(path: string) {
+  invoke("retry_transcription", { path }).catch((e) => setStatus(`Could not transcribe: ${e}`));
+}
+
+/** Transcribes one turn again, now. Throws the backend's reason when it can't run. */
+export async function transcribeSegment(path: string, slot: LanguageSlot, key: Key, modelId: string) {
+  if (segment.get()) throw new Error("A transcription is already running");
+  const turn = { start_ms: key.start_ms, end_ms: key.end_ms };
+  segment.set({ path, segment: turn });
+  try {
+    await flushDoc(path);
+    await runTask(
+      "segment",
+      `Transcribing one turn of ${recordingName(path)}`,
       [
         {
-          event: "transcribe-progress",
-          map: (p) => ({ done: p.done, total: p.total, unit: "items", label: `Transcribing with ${models}` }),
-        },
-        {
+          // The first transcription downloads the CPU engine.
           event: "engine-download-progress",
-          map: (p) => ({ ...bytesProgress(p), label: "Downloading the Whisper engine" }),
+          map: (p) => (p.kind === "cpu" ? { ...bytesProgress(p), label: "Downloading the transcription engine" } : null),
         },
       ],
-      () => invoke<SegmentText[]>("transcribe_recording", args),
+      () => invoke("transcribe_segment", { path, modelId, languageCode: slot.languageCode, segment: turn }),
     );
-    // A full run replaces what the smaller model wrote while recording.
-    if (!opts.only) await change(path, (s) => (s.live_model ? { ...s, live_model: null } : s));
-    return texts;
   } finally {
-    running.set(null);
-    // The first transcription downloads the CPU engine.
-    if (!segment) refreshEngineStatus().catch((e) => console.error("Could not read engines:", e));
+    segment.set(null);
   }
 }

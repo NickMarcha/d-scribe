@@ -1,7 +1,7 @@
 name: whisper-update-check
 
 # Daily: when whisper.cpp has a numbered release (v1.x.y) newer than the build pinned in
-# engine.rs, wait until a b#### build that includes it has the Windows zips we download.
+# engine.rs, wait until a b#### build that includes it has the Windows and Linux files we download.
 # Then push an engine/<build> branch with RELEASE bumped and start the engine workflow on
 # it, which builds Vulkan, fills in the hashes, smoke-tests, and opens a PR plus an issue.
 on:
@@ -34,7 +34,7 @@ jobs:
           echo "Pinned $pinned, latest $latest: $status"
           [ "$status" = "ahead" ] || exit 0
 
-          # The oldest b#### build that includes $latest and has both Windows zips.
+          # The oldest b#### build that includes $latest and has the files we download.
           build=
           for tag in $(gh release list -R $upstream -L 30 --json tagName -q '.[].tagName | select(test("^b[0-9]+$"))'); do
             case $(gh api "repos/$upstream/compare/$latest...$tag" -q .status) in
@@ -42,12 +42,13 @@ jobs:
               *) break ;;
             esac
             assets=$(gh release view "$tag" -R $upstream --json assets -q '.assets[].name')
-            if grep -qx whisper-bin-x64.zip <<<"$assets" && grep -qx whisper-bin-win-cuda-12.4.0-x64.zip <<<"$assets"; then
+            if grep -qx whisper-bin-x64.zip <<<"$assets" && grep -qx whisper-bin-win-cuda-12.4.0-x64.zip <<<"$assets" \
+              && grep -qx whisper-bin-ubuntu-x64.tar.gz <<<"$assets"; then
               build=$tag
             fi
           done
           if [ -z "$build" ]; then
-            echo "::notice::No Windows build of $latest yet."
+            echo "::notice::No complete build of $latest yet."
             exit 0
           fi
 

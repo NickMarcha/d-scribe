@@ -27,7 +27,7 @@ describe("baseline", () => {
     await openRecording(user, /Alpha server/);
     await clickTranscribe(user);
     const call = await backend.nextCall("transcribe_recording");
-    expect(call.args).toMatchObject({ path: PATH_A, modelId: "medium.en", languageCode: "en", only: null });
+    expect(call.args).toMatchObject({ path: PATH_A, modelId: "medium.en", languageCode: "en" });
     await act(async () => backend.completeTranscription(call, textsFor(recordingA().segments, NEW_TEXTS)));
 
     await waitFor(() => expect(backend.project(PATH_A)?.transcript_texts).toEqual(NEW_TEXTS));

@@ -4,6 +4,7 @@ import { Menu } from "./Menu";
 import { openContextMenu } from "./ContextMenu";
 import { useRecordingFilters } from "./RecordingFilters";
 import { openSearch } from "../search/store";
+import { useQueue } from "../transcribe";
 import "./RecordingsOverview.css";
 
 export interface ProjectMeta {
@@ -28,6 +29,8 @@ export interface ProjectMeta {
   guild_id: string | null;
   channel_id: string | null;
   transcribed: boolean;
+  /** Only the transcript is left; the audio was deleted. */
+  audio_removed: boolean;
   size_bytes: number;
 }
 
@@ -35,6 +38,8 @@ interface RecordingsOverviewProps {
   projects: ProjectMeta[];
   retentionDays: number;
   maxGb: number;
+  /** 0: transcripts stay after their audio is deleted. */
+  textDays: number;
   /** `background`: open without focusing (Ctrl+click, middle click). `side`: in a new pane. */
   onOpen: (path: string, how?: { background?: boolean; side?: boolean }) => void;
   onSetSaved: (path: string, saved: boolean) => void;
@@ -92,9 +97,10 @@ function dayLabel(d: Date) {
 }
 
 /** All recordings grouped by day, with search and server / channel / person filters. */
-export function RecordingsOverview({ projects, retentionDays, maxGb, activePath, onOpen, onSetSaved, onDelete }: RecordingsOverviewProps) {
+export function RecordingsOverview({ projects, retentionDays, maxGb, textDays, activePath, onOpen, onSetSaved, onDelete }: RecordingsOverviewProps) {
   const [query, setQuery] = useState("");
   const filters = useRecordingFilters(projects);
+  const queue = useQueue();
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -207,7 +213,12 @@ export function RecordingsOverview({ projects, retentionDays, maxGb, activePath,
                         : ""}
                       {", "}
                       {formatDuration(p.duration_ms)}
-                      {!p.transcribed && ", not transcribed"}
+                      {queue.running?.path === p.path
+                        ? ", transcribing"
+                        : queue.waiting.includes(p.path)
+                          ? ", waiting to be transcribed"
+                          : !p.transcribed && ", not transcribed"}
+                      {p.audio_removed && ", transcript only"}
                     </span>
                   </button>
                   <Menu label="..." ariaLabel={`Options for ${name}`} title="Open, save or delete">
@@ -221,9 +232,9 @@ export function RecordingsOverview({ projects, retentionDays, maxGb, activePath,
       ))}
 
       <p className="field-hint recordings-footer">
-        Unsaved recordings use {formatSize(unsavedBytes)}. They are deleted after {retentionDays} days
-        {maxGb > 0 ? `, or sooner when they use more than ${maxGb} GB` : ""}. Saved ones are kept until you delete
-        them.
+        Unsaved recordings use {formatSize(unsavedBytes)}. Their audio is deleted after {retentionDays} days
+        {maxGb > 0 ? `, or sooner when they use more than ${maxGb} GB` : ""}. Transcripts stay
+        {textDays > 0 ? ` for ${textDays} days` : ""}. Saved recordings are kept until you delete them.
       </p>
     </div>
   );

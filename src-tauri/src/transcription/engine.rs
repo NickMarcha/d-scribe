@@ -4,17 +4,18 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-/// Pinned whisper.cpp build. Every zip contains a `Release/` folder (or the files directly)
-/// with whisper-server and the ggml libraries. On a bump, the `engine` workflow builds the
-/// Vulkan zip for the new build and prints the SHA256 values for `asset`.
+/// Pinned whisper.cpp build. Every archive has whisper-server and the ggml libraries in one
+/// folder. On a bump, the `engine` workflow builds the Vulkan engines for the new build and
+/// writes the SHA256 values into `asset`.
 const RELEASE: &str = "b5454";
 
 /// A downloadable engine build for this system.
 struct Asset {
     url: String,
-    /// SHA256 of the zip, checked after download.
+    /// SHA256 of the archive, checked after download.
     sha256: &'static str,
 }
 
@@ -39,8 +40,26 @@ fn asset(kind: EngineKind) -> Option<Asset> {
     Some(Asset { url, sha256 })
 }
 
-/// No builds yet. Linux builds would come from the `engine` workflow like the Windows Vulkan one.
-#[cfg(not(windows))]
+/// These run on glibc 2.34 or newer (Ubuntu 22.04, Debian 12, Fedora 35).
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn asset(kind: EngineKind) -> Option<Asset> {
+    let (url, sha256) = match kind {
+        // whisper.cpp has no Linux CUDA build; NVIDIA cards run the Vulkan one.
+        EngineKind::System | EngineKind::Cuda => return None,
+        EngineKind::Cpu => (
+            format!("https://github.com/ggml-org/whisper.cpp/releases/download/{RELEASE}/whisper-bin-ubuntu-x64.tar.gz"),
+            "a72becf15d7917f990f6313867a52638b82b7f9ef237fb0c980dac56a135781c",
+        ),
+        EngineKind::Vulkan => (
+            format!("https://github.com/NickMarcha/d-scribe/releases/download/engine-{RELEASE}/whisper-bin-linux-vulkan-x64.tar.gz"),
+            "0000000000000000000000000000000000000000000000000000000000000000",
+        ),
+    };
+    Some(Asset { url, sha256 })
+}
+
+/// No builds for this system.
+#[cfg(not(any(windows, all(target_os = "linux", target_arch = "x86_64"))))]
 fn asset(_kind: EngineKind) -> Option<Asset> {
     None
 }
@@ -52,9 +71,11 @@ pub fn gpu_drivers() -> (bool, bool) {
     (system32.join("nvcuda.dll").exists(), system32.join("vulkan-1.dll").exists())
 }
 
+/// Vulkan's loader, which comes with every distribution's graphics drivers. CUDA isn't offered.
 #[cfg(not(windows))]
 pub fn gpu_drivers() -> (bool, bool) {
-    (false, false)
+    let folders = ["/usr/lib", "/usr/lib64", "/usr/lib/x86_64-linux-gnu", "/lib64", "/lib/x86_64-linux-gnu"];
+    (false, folders.iter().any(|dir| Path::new(dir).join("libvulkan.so.1").exists()))
 }
 
 /// The server executable inside an engine folder.
@@ -62,7 +83,7 @@ fn server_exe() -> String {
     format!("whisper-server{}", std::env::consts::EXE_SUFFIX)
 }
 
-/// Files kept when unpacking an engine zip: the executables and their shared libraries.
+/// Files kept when unpacking an engine: the executables and their shared libraries.
 fn is_engine_file(name: &str) -> bool {
     let lib = std::env::consts::DLL_SUFFIX;
     name == server_exe()
@@ -73,8 +94,7 @@ fn is_engine_file(name: &str) -> bool {
 }
 
 /// What to tell people on a system with nothing to download.
-pub const INSTALL_HINT: &str =
-    "No transcription engine found. Install whisper.cpp (on Arch: sudo pacman -S whisper-cpp, plus ggml-vulkan for a graphics card), or use a remote model.";
+pub const INSTALL_HINT: &str = "No transcription engine found. Install whisper.cpp, or use a remote model.";
 
 /// The folder of the `whisper-server` on PATH. Not used on Windows, where the engines are
 /// downloaded.
@@ -99,7 +119,7 @@ pub enum EngineKind {
     /// NVIDIA GPU (CUDA 12.4 runtime included in the zip).
     Cuda,
     /// Any GPU with a Vulkan driver (AMD, Intel, NVIDIA). Built by this repo's `engine`
-    /// workflow, since whisper.cpp doesn't publish a Windows Vulkan build. Falls back to CPU.
+    /// workflow, since whisper.cpp doesn't publish Vulkan builds. Falls back to CPU.
     Vulkan,
 }
 
@@ -167,11 +187,11 @@ pub fn chosen_engine(engines_root: &Path, choice: &str) -> Result<Option<(Engine
     }
     let kind = EngineKind::parse(choice)?;
     if kind == EngineKind::System && !is_installed(engines_root, kind) {
-        return Err(format!("whisper-server was not found. {INSTALL_HINT}"));
+        return Err("whisper-server was not found. Install whisper.cpp, or pick another engine in Settings > Models.".into());
     }
     if !is_installed(engines_root, kind) {
         return Err(format!(
-            "The {} engine is not installed. Download it in Settings > Manage models, or set the engine to Automatic.",
+            "The {} engine is not installed. Download it in Settings > Models, or set the engine to Automatic.",
             kind.label()
         ));
     }
@@ -258,7 +278,7 @@ pub fn device_index(kind: EngineKind, engine_dir: &Path, wanted: &str) -> Result
     }
     gpu_devices(engine_dir)?.iter().position(|d| d.id == wanted).map(Some).ok_or_else(|| {
         format!(
-            "The graphics card \"{}\" chosen for the {} engine was not found. Pick another one in Settings > Manage models.",
+            "The graphics card \"{}\" chosen for the {} engine was not found. Pick another one in Settings > Models.",
             wanted,
             kind.label()
         )
@@ -318,7 +338,28 @@ mod tests {
         dir
     }
 
-    fn zip_with(path: &Path, files: &[&str]) {
+    /// An engine archive as this system downloads it, each file holding its own path.
+    #[cfg(not(windows))]
+    fn archive_with(path: &Path, files: &[&str]) {
+        let gz = flate2::write::GzEncoder::new(std::fs::File::create(path).unwrap(), flate2::Compression::fast());
+        let mut tar = tar::Builder::new(gz);
+        for name in files {
+            let mut header = tar::Header::new_gnu();
+            header.set_mode(0o644);
+            if let Some((name, target)) = name.split_once(" -> ") {
+                header.set_entry_type(tar::EntryType::Symlink);
+                header.set_size(0);
+                tar.append_link(&mut header, name, target).unwrap();
+            } else {
+                header.set_size(name.len() as u64);
+                tar.append_data(&mut header, name, name.as_bytes()).unwrap();
+            }
+        }
+        tar.into_inner().unwrap().finish().unwrap();
+    }
+
+    #[cfg(windows)]
+    fn archive_with(path: &Path, files: &[&str]) {
         use std::io::Write;
         let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
         let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
@@ -340,7 +381,7 @@ mod tests {
         let root = temp_dir();
         let exe = server_exe();
         let lib = format!("ggml{}", std::env::consts::DLL_SUFFIX);
-        zip_with(
+        archive_with(
             &root.join("e.zip"),
             &[&format!("Release/{exe}"), &format!("Release/{lib}"), "Release/README.md", "bench.txt"],
         );
@@ -361,13 +402,35 @@ mod tests {
     }
 
     #[test]
-    fn a_zip_without_the_server_leaves_nothing() {
+    fn an_archive_without_the_server_leaves_nothing() {
         let root = temp_dir();
-        zip_with(&root.join("e.zip"), &["Release/ggml.dll", "Release/libggml.so"]);
+        archive_with(&root.join("e.zip"), &["Release/ggml.dll", "Release/libggml.so"]);
         let dir = root.join("cpu.part");
         let err = unpack_engine(&root.join("e.zip"), &dir).unwrap_err();
         assert!(err.contains("has no whisper-server"), "{}", err);
         assert!(!dir.exists());
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn links_between_library_versions_are_kept() {
+        let root = temp_dir();
+        archive_with(
+            &root.join("e.tar.gz"),
+            &[
+                "bin/whisper-server",
+                "bin/libggml.so.0 -> libggml.so.0.9",
+                "bin/libggml.so.0.9",
+                "bin/libevil.so -> ../../etc/passwd",
+                "bin/libabs.so -> /etc/passwd",
+            ],
+        );
+        let dir = root.join("cpu.part");
+        unpack_engine(&root.join("e.tar.gz"), &dir).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("libggml.so.0")).unwrap(), "bin/libggml.so.0.9");
+        for name in ["libevil.so", "libabs.so"] {
+            assert!(dir.join(name).symlink_metadata().is_err(), "{name} points outside the folder");
+        }
     }
 
     #[test]
@@ -394,6 +457,8 @@ mod tests {
         let available = EngineKind::available();
         #[cfg(windows)]
         assert_eq!(available, [EngineKind::Cuda, EngineKind::Vulkan, EngineKind::Cpu]);
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        assert_eq!(available, [EngineKind::Vulkan, EngineKind::Cpu]);
         // Every offered engine has a pinned checksum.
         for kind in available {
             let a = asset(kind).unwrap();
@@ -520,11 +585,11 @@ where
     }
     let asset = asset(kind).ok_or_else(|| format!("The {} engine isn't available on this system.", kind.label()))?;
     std::fs::create_dir_all(engines_root).map_err(|e| e.to_string())?;
-    let zip_path = engines_root.join(format!("{}.zip", kind.name()));
-    super::download::download_to_file(&asset.url, &zip_path, on_progress).await?;
-    let hash = file_sha256(&zip_path);
+    let archive = engines_root.join(format!("{}.{}", kind.name(), if cfg!(windows) { "zip" } else { "tar.gz" }));
+    super::download::download_to_file(&asset.url, &archive, on_progress).await?;
+    let hash = file_sha256(&archive);
     if hash.as_deref() != Ok(asset.sha256) {
-        let _ = std::fs::remove_file(&zip_path);
+        let _ = std::fs::remove_file(&archive);
         return Err(format!(
             "The downloaded {} engine doesn't match its checksum ({}). Try again.",
             kind.label(),
@@ -533,38 +598,64 @@ where
     }
 
     let tmp_dir = dir.with_extension("part");
-    let result = unpack_engine(&zip_path, &tmp_dir);
-    let _ = std::fs::remove_file(&zip_path);
+    let result = unpack_engine(&archive, &tmp_dir);
+    let _ = std::fs::remove_file(&archive);
     result?;
     std::fs::rename(&tmp_dir, &dir).map_err(|e| e.to_string())?;
     Ok(dir)
 }
 
-/// Unpacks the executables and libraries of an engine zip into `dir`, flattening the zip's
-/// `Release/` folder. Fails (leaving no `dir`) if there's no whisper-server in it.
-fn unpack_engine(zip_path: &Path, dir: &Path) -> Result<(), String> {
+/// The files of an engine zip, written straight into `dir`.
+#[cfg(windows)]
+fn unpack_files(archive: &Path, dir: &Path) -> std::io::Result<()> {
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(archive)?)?;
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i)?;
+        let Some(rel) = entry.enclosed_name() else { continue };
+        let Some(name) = rel.file_name() else { continue };
+        if entry.is_dir() || !is_engine_file(&name.to_string_lossy().to_lowercase()) {
+            continue;
+        }
+        std::io::copy(&mut entry, &mut std::fs::File::create(dir.join(name))?)?;
+    }
+    Ok(())
+}
+
+/// The files of an engine tar.gz, written straight into `dir`. The libraries come with links
+/// between their versioned names (libggml.so.0 -> libggml.so.0.9.4), which are kept.
+#[cfg(not(windows))]
+fn unpack_files(archive: &Path, dir: &Path) -> std::io::Result<()> {
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(std::fs::File::open(archive)?));
+    for entry in archive.entries()? {
+        let mut entry = entry?;
+        let Some(name) = entry.path()?.file_name().map(|n| n.to_string_lossy().into_owned()) else { continue };
+        if !is_engine_file(&name) {
+            continue;
+        }
+        let kind = entry.header().entry_type();
+        if kind.is_symlink() {
+            // Only to a file next to it.
+            let Some(target) = entry.link_name()?.map(|t| t.into_owned()) else { continue };
+            if target.file_name() == Some(target.as_os_str()) {
+                std::os::unix::fs::symlink(&target, dir.join(&name))?;
+            }
+        } else if kind.is_file() {
+            use std::os::unix::fs::PermissionsExt;
+            let path = dir.join(&name);
+            std::io::copy(&mut entry, &mut std::fs::File::create(&path)?)?;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+        }
+    }
+    Ok(())
+}
+
+/// Unpacks the executables and libraries of a downloaded engine into `dir`, without the
+/// archive's folders. Fails (leaving no `dir`) if there's no whisper-server in it.
+fn unpack_engine(archive: &Path, dir: &Path) -> Result<(), String> {
     let _ = std::fs::remove_dir_all(dir);
     let unpack = || -> Result<(), String> {
-        let file = std::fs::File::open(zip_path).map_err(|e| e.to_string())?;
-        let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
-        for i in 0..archive.len() {
-            let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
-            let Some(rel) = entry.enclosed_name() else { continue };
-            let Some(name) = rel.file_name() else { continue };
-            if entry.is_dir() || !is_engine_file(&name.to_string_lossy().to_lowercase()) {
-                continue;
-            }
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-            let path = dir.join(name);
-            let mut out = std::fs::File::create(&path).map_err(|e| e.to_string())?;
-            std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let mode = entry.unix_mode().unwrap_or(0o644) | 0o755;
-                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).map_err(|e| e.to_string())?;
-            }
-        }
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        unpack_files(archive, dir).map_err(|e| format!("Could not unpack the engine: {e}"))?;
         if !dir.join(server_exe()).exists() {
             return Err(format!("The downloaded engine has no {}", server_exe()));
         }
@@ -585,9 +676,25 @@ pub struct Inference {
     pub english_prob: f32,
 }
 
+/// Every whisper-server started, for `stop_servers`.
+static SERVERS: Mutex<Vec<Weak<Mutex<Child>>>> = Mutex::new(Vec::new());
+
+fn kill(child: &Mutex<Child>) {
+    let mut child = child.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Stops every whisper-server still running, when the app exits.
+pub fn stop_servers() {
+    for child in SERVERS.lock().unwrap().drain(..).filter_map(|c| c.upgrade()) {
+        kill(&child);
+    }
+}
+
 /// A running whisper-server with one model loaded. Killed on drop.
 pub struct WhisperServer {
-    child: Child,
+    child: Arc<Mutex<Child>>,
     base_url: String,
     client: reqwest::Client,
 }
@@ -610,7 +717,13 @@ impl WhisperServer {
             .stdout(log.try_clone().map_err(|e| e.to_string())?)
             .stderr(log);
         let child = cmd.spawn().map_err(|e| format!("Could not start whisper-server: {}", e))?;
-        let mut server = Self {
+        let child = Arc::new(Mutex::new(child));
+        {
+            let mut servers = SERVERS.lock().unwrap();
+            servers.retain(|c| c.strong_count() > 0);
+            servers.push(Arc::downgrade(&child));
+        }
+        let server = Self {
             child,
             base_url: format!("http://127.0.0.1:{}", port),
             client: reqwest::Client::new(),
@@ -619,7 +732,8 @@ impl WhisperServer {
         // Loading a large model can take a while on CPU.
         let deadline = Instant::now() + Duration::from_secs(300);
         loop {
-            if let Ok(Some(status)) = server.child.try_wait() {
+            let exited = server.child.lock().unwrap().try_wait();
+            if let Ok(Some(status)) = exited {
                 let tail = std::fs::read_to_string(log_path).unwrap_or_default();
                 let tail: String = tail.lines().rev().take(8).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
                 return Err(format!("whisper-server exited ({}) while loading {}:\n{}", status, model.display(), tail));
@@ -672,7 +786,7 @@ impl WhisperServer {
 /// since an installed whisper.cpp can be a version that names them differently; reading them
 /// as zero would quietly keep junk segments or stop English turns from being found.
 fn inference(body: &serde_json::Value, language: &str) -> Result<Inference, String> {
-    const UPDATE: &str = "Update whisper.cpp, or pick another engine in Settings > Manage models.";
+    const UPDATE: &str = "Update whisper.cpp, or pick another engine in Settings > Models.";
     let segments = body["segments"].as_array().ok_or_else(|| format!("whisper-server sent no segments. {UPDATE}"))?;
     if segments.iter().any(|s| !s["no_speech_prob"].is_number() || !s["avg_logprob"].is_number()) {
         return Err(format!("whisper-server sent segments without speech probabilities. {UPDATE}"));
@@ -725,7 +839,6 @@ fn is_marker(word: &str) -> bool {
 
 impl Drop for WhisperServer {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        kill(&self.child);
     }
 }

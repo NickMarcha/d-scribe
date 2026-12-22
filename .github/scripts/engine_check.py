@@ -2,12 +2,14 @@
 
   python engine_check.py --kind cpu --work DIR   download the engine from the URL in engine.rs,
                                                  check its SHA256 against engine.rs, run it
-  python engine_check.py --zip FILE --work DIR   run a local engine zip (before uploading it)
+  python engine_check.py --zip FILE --work DIR   run a local engine archive (before uploading it)
   python engine_check.py --kind cuda --hash-only check the download only (no NVIDIA GPU in CI)
-  python engine_check.py --update-hashes          download every engine and write its SHA256
-                                                 into asset in engine.rs
+  python engine_check.py --update-hashes          download every engine for every system and write
+                                                 its SHA256 into asset in engine.rs
 
-Running means: start whisper-server.exe the way the app does, transcribe whisper.cpp's jfk.wav
+The engines are the ones for the system this runs on (Windows or Linux).
+
+Running means: start whisper-server the way the app does, transcribe whisper.cpp's jfk.wav
 sample with language "auto" and response_format "verbose_json", and check the fields the app
 reads (text, segments[].no_speech_prob / avg_logprob, language_probabilities.en).
 Exits non-zero on any failure, after printing what it found.
@@ -20,6 +22,7 @@ import re
 import socket
 import subprocess
 import sys
+import tarfile
 import time
 import urllib.request
 import uuid
@@ -27,36 +30,49 @@ import zipfile
 
 ENGINE_RS = os.path.join(os.path.dirname(__file__), "..", "..", "src-tauri", "src", "transcription", "engine.rs")
 MODEL_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin"
-KINDS = {"cpu": "Cpu", "cuda": "Cuda", "vulkan": "Vulkan"}
+KINDS = ("cpu", "cuda", "vulkan")
+# The engines each system must have, so a format change in engine.rs fails instead of skipping one.
+EXPECTED = {("windows", "cpu"), ("windows", "cuda"), ("windows", "vulkan"), ("linux", "cpu"), ("linux", "vulkan")}
+SYSTEM = "windows" if os.name == "nt" else "linux"
+EXE = ".exe" if os.name == "nt" else ""
+ENTRY = re.compile(r'EngineKind::(\w+) => \(\s*format!\("([^"]+)"\),\s*"([0-9a-f]{64})",')
 
 
 def engine_rs():
+    """The pinned release, and (url, sha256) by (system, kind)."""
     src = open(ENGINE_RS, encoding="utf8").read()
     release = re.search(r'const RELEASE: &str = "([^"]+)";', src).group(1)
-    # The Windows builds: the first `fn asset` (the one under #[cfg(windows)]).
-    asset_fn = src[src.index("fn asset(kind"):]
-    asset_fn = asset_fn[: asset_fn.index("\n}\n")]
-    entries = re.findall(r'EngineKind::(\w+) => \(\s*format!\("([^"]+)"\),\s*"([0-9a-f]+)",', asset_fn)
-    urls = {k: u.replace("{RELEASE}", release) for k, u, _ in entries}
-    hashes = {k: h for k, _, h in entries}
-    return release, urls, hashes
+    engines = {}
+    # One `fn asset` per system, under its #[cfg].
+    for cfg, body in re.findall(r"#\[cfg\(([^\n]*)\)\]\nfn asset\(kind[^\n]*\n(.*?)\n\}\n", src, re.S):
+        system = "windows" if cfg == "windows" else "linux"
+        for kind, url, sha in ENTRY.findall(body):
+            engines[system, kind.lower()] = (url.replace("{RELEASE}", release), sha)
+    if set(engines) != EXPECTED:
+        sys.exit(f"Expected these engines in engine.rs: {sorted(EXPECTED)}, found {sorted(engines)}")
+    return release, engines
+
+
+def archive_path(work, system, kind, release, url):
+    ext = ".tar.gz" if url.endswith(".tar.gz") else ".zip"
+    return os.path.join(work, f"{system}-{kind}-{release}{ext}")
 
 
 def update_hashes(work):
     """Writes the SHA256 of each engine's download into asset in engine.rs."""
-    release, urls, hashes = engine_rs()
+    release, engines = engine_rs()
     src = open(ENGINE_RS, encoding="utf8").read()
-    for kind, variant in KINDS.items():
-        actual = sha256(fetch(urls[variant], os.path.join(work, f"{kind}-{release}.zip")))
-        print(f"{kind} engine for {release}: SHA256 {actual}")
-        if actual != hashes[variant]:
-            src = src.replace(f'"{hashes[variant]}"', f'"{actual}"', 1)
+    actual = {}
+    for (system, kind), (url, _) in engines.items():
+        actual[system, kind] = sha = sha256(fetch(url, archive_path(work, system, kind, release, url)))
+        print(f"{kind} engine for {release} on {system}: SHA256 {sha}")
+        template = url.replace(release, "{RELEASE}")
+        src = re.sub(r'(format!\("' + re.escape(template) + r'"\),\s*")[0-9a-f]{64}"', lambda m: m[1] + sha + '"', src)
     open(ENGINE_RS, "w", encoding="utf8", newline="\n").write(src)
     # Read back, so a format change in engine.rs fails here instead of leaving old hashes.
-    _, _, written = engine_rs()
-    for kind, variant in KINDS.items():
-        if written[variant] != sha256(os.path.join(work, f"{kind}-{release}.zip")):
-            sys.exit(f"Could not write the {kind} hash into engine.rs")
+    for key, (_, written) in engine_rs()[1].items():
+        if written != actual[key]:
+            sys.exit(f"Could not write the {key[1]} hash for {key[0]} into engine.rs")
 
 
 def fetch(url, path):
@@ -75,14 +91,33 @@ def sha256(path):
     return h.hexdigest()
 
 
+def is_engine_file(name):
+    """The same rule as is_engine_file in engine.rs."""
+    if name in (f"whisper-server{EXE}", f"whisper-cli{EXE}"):
+        return True
+    return name.endswith(".dll") if EXE else name.endswith(".so") or ".so." in name
+
+
 def unpack(zip_path, out):
-    """Same as the app: flatten folders, keep the exes and DLLs."""
+    """Same as the app: flatten folders, keep the executables and libraries."""
     os.makedirs(out, exist_ok=True)
+    if zip_path.endswith(".tar.gz"):
+        with tarfile.open(zip_path) as t:
+            for info in t:
+                path = os.path.join(out, os.path.basename(info.name))
+                if not is_engine_file(os.path.basename(info.name)):
+                    continue
+                if info.issym() and os.path.basename(info.linkname) == info.linkname:
+                    os.symlink(info.linkname, path)
+                elif info.isfile():
+                    with open(path, "wb") as dst:
+                        dst.write(t.extractfile(info).read())
+                    os.chmod(path, 0o755)
+        return out
     with zipfile.ZipFile(zip_path) as z:
         for info in z.infolist():
             name = os.path.basename(info.filename)
-            low = name.lower()
-            if info.is_dir() or not (low.endswith(".dll") or low in ("whisper-server.exe", "whisper-cli.exe")):
+            if info.is_dir() or not is_engine_file(name.lower()):
                 continue
             with z.open(info) as src, open(os.path.join(out, name), "wb") as dst:
                 dst.write(src.read())
@@ -111,7 +146,7 @@ def run(engine_dir, model, wav):
     log = open(log_path, "w")
     # Same arguments as WhisperServer::start in engine.rs.
     proc = subprocess.Popen(
-        [os.path.join(engine_dir, "whisper-server.exe"), "--host", "127.0.0.1", "--port", str(port), "-bs", "5", "-m", model],
+        [os.path.join(engine_dir, f"whisper-server{EXE}"), "--host", "127.0.0.1", "--port", str(port), "-bs", "5", "-m", model],
         cwd=engine_dir, stdout=log, stderr=subprocess.STDOUT,
     )
     base = f"http://127.0.0.1:{port}"
@@ -173,17 +208,17 @@ def main():
     os.makedirs(args.work, exist_ok=True)
     if args.update_hashes:
         return update_hashes(args.work)
-    release, urls, hashes = engine_rs()
+    release, engines = engine_rs()
     problems = []
 
     if args.zip:
         zip_path, label = args.zip, os.path.basename(args.zip)
         print(f"{label}: SHA256 {sha256(zip_path)}")
     else:
-        variant = KINDS[args.kind]
-        label = f"{args.kind} engine for {release}"
-        zip_path = fetch(urls[variant], os.path.join(args.work, f"{args.kind}-{release}.zip"))
-        actual, expected = sha256(zip_path), hashes.get(variant)
+        url, expected = engines[SYSTEM, args.kind]
+        label = f"{args.kind} engine for {release} on {SYSTEM}"
+        zip_path = fetch(url, archive_path(args.work, SYSTEM, args.kind, release, url))
+        actual = sha256(zip_path)
         print(f"{label}: SHA256 {actual}")
         if actual != expected:
             problems.append(f"SHA256 is {actual}, engine.rs says {expected}. Put the new value in `asset` in engine.rs.")
@@ -192,7 +227,7 @@ def main():
 
     model = fetch(MODEL_URL, os.path.join(args.work, "ggml-tiny.bin"))
     wav = fetch(f"https://raw.githubusercontent.com/ggml-org/whisper.cpp/{release}/samples/jfk.wav", os.path.join(args.work, "jfk.wav"))
-    engine_dir = unpack(zip_path, os.path.join(args.work, "engine-" + os.path.basename(zip_path).removesuffix(".zip")))
+    engine_dir = unpack(zip_path, os.path.join(args.work, "engine-" + os.path.basename(zip_path).removesuffix(".zip").removesuffix(".tar.gz")))
     problems += run(engine_dir, model, wav)
     finish(label, problems)
 

@@ -12,6 +12,7 @@ import { RuleEditor } from "./RuleEditor";
 export function RecordingSettings() {
   const autoRecord = useAutoRecord();
   const transcribeWhileRecording = useAutoTranscribe();
+  const transcribeAfter = useSetting<boolean>("transcribe_after_recording") ?? false;
   const silenceWhenMuted = useSetting<boolean>("silence_mic_when_muted") ?? true;
   const [startAtLogin, setStartAtLogin] = useState(false);
   const [recordingsDir, setRecordingsDir] = useState("");
@@ -42,6 +43,19 @@ export function RecordingSettings() {
         <span className="field-hint">
           Turns on transcription when a recording starts, also an automatic one. You can turn it off or on during
           the call. It keeps the graphics card or processor busy for the whole call.
+        </span>
+        <label className="switch" style={{ marginTop: "0.75rem" }}>
+          <input
+            type="checkbox"
+            role="switch"
+            checked={transcribeAfter}
+            onChange={(e) => setSetting("transcribe_after_recording", e.target.checked).catch((err) => setStatus(`Could not save: ${err}`))}
+          />
+          Transcribe after recording
+        </label>
+        <span className="field-hint">
+          Transcribes each recording when it stops, with your language&apos;s regular model. Recordings wait in line
+          and are done one at a time, also after a restart.
         </span>
         <RuleEditor settingKey="auto_transcribe_rules" label="Calls to transcribe" />
       </div>
@@ -86,17 +100,24 @@ export function RecordingSettings() {
 
       <h3 className="settings-subsection">Keeping recordings</h3>
       <div className="form-group">
-        <label htmlFor="recent-retention">Delete unsaved recordings after (days)</label>
+        <label htmlFor="recent-retention">Delete the audio of unsaved recordings after (days)</label>
         <NumberSetting id="recent-retention" settingKey="recent_retention_days" fallback={10} min={1} max={365} />
         <span className="field-hint">
-          Recordings you haven&apos;t saved are deleted with their audio after this many days. Default is 10.
+          The transcript stays. A recording without one is deleted completely. Default is 10.
+        </span>
+      </div>
+      <div className="form-group">
+        <label htmlFor="text-retention">Delete transcripts of unsaved recordings after (days)</label>
+        <NumberSetting id="text-retention" settingKey="recent_text_retention_days" fallback={0} min={0} max={3650} />
+        <span className="field-hint">
+          Counted from the call. 0 keeps them until you delete them, so you can still search old calls. Default is 0.
         </span>
       </div>
       <div className="form-group">
         <label htmlFor="recent-max-gb">Space for unsaved recordings (GB)</label>
         <NumberSetting id="recent-max-gb" settingKey="recent_max_gb" fallback={20} min={0} step={1} parse={parseFloat} />
         <span className="field-hint">
-          When unsaved recordings use more than this, the oldest are deleted. An hour of call is about 230 MB. 0
+          When unsaved recordings use more than this, the oldest audio is deleted first. An hour of call is about 230 MB. 0
           means no limit. Default is 20.
         </span>
       </div>

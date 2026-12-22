@@ -17,7 +17,7 @@ import { nameOf, useNames } from "../people";
 import { avatarHash } from "../images";
 import { SpeakerPopover } from "./SpeakerPopover";
 import { setSaved, useRecordings } from "../recordings/list";
-import { transcribe, useTranscribing } from "../transcribe";
+import { cancelTranscription, retryTranscription, transcribe, transcribeSegment, useQueue, useSegmentRun } from "../transcribe";
 import { openTab, useWorkspace, tabId } from "../workspace/store";
 import * as player from "../player";
 import type { SessionState } from "../types";
@@ -57,7 +57,8 @@ export function RecordingTab({ path }: { path: string }) {
 
 function OpenRecording({ path, state, canUndo, canRedo }: { path: string; state: SessionState; canUndo: boolean; canRedo: boolean }) {
   const projects = useRecordings();
-  const running = useTranscribing();
+  const queue = useQueue();
+  const segmentRun = useSegmentRun();
   const playback = player.usePlayer();
   const { slots, selected, choose } = useLanguage();
   const modelRegistry = useSetting<RegistryModel[]>("model_registry") ?? [];
@@ -71,11 +72,16 @@ function OpenRecording({ path, state, canUndo, canRedo }: { path: string; state:
   const place = placeOf(state);
   const audioFile = state.audio_paths?.loopback || state.audio_paths?.microphone || null;
   const isSaved = projects.some((p) => p.path === path && p.saved);
-  const busyTranscribing = running !== null;
-  const transcribingThis = running?.path === path && running?.segment === null;
+  const transcribingThis = queue.running?.path === path;
+  const position = queue.waiting.indexOf(path);
+  const queued = transcribingThis || position >= 0;
+  const failure = queue.failed.find((f) => f.path === path)?.error;
+  const noAudio = state.audio_removed === true;
+  // One turn is transcribed again right away, so it can't while the queue is at work.
+  const segmentBusy = noAudio || queue.running !== null || segmentRun !== null;
   const retranscribingIndex =
-    running && running.path === path && running.segment
-      ? segments.findIndex((s) => s.start_ms === running.segment!.start_ms && s.end_ms === running.segment!.end_ms)
+    segmentRun?.path === path
+      ? segments.findIndex((s) => s.start_ms === segmentRun.segment.start_ms && s.end_ms === segmentRun.segment.end_ms)
       : -1;
 
   // The player follows the tab you look at, unless something is playing.
@@ -94,7 +100,7 @@ function OpenRecording({ path, state, canUndo, canRedo }: { path: string; state:
 
   function seekToSegment(index: number) {
     const seg = segments[index];
-    if (!seg) return;
+    if (!seg || noAudio) return;
     player.load(path, state.audio_paths);
     player.seek(seg.start_ms / 1000);
     player.play();
@@ -118,7 +124,7 @@ function OpenRecording({ path, state, canUndo, canRedo }: { path: string; state:
   }
 
   async function transcribeAll() {
-    if (running || !selected) return;
+    if (queued || noAudio || !selected) return;
     setStatus("");
     setBlocker(null);
     const why = await transcriptionBlocker([selected.regularModel, selected.englishModel]);
@@ -128,7 +134,6 @@ function OpenRecording({ path, state, canUndo, canRedo }: { path: string; state:
     }
     try {
       await transcribe(path, selected);
-      setStatus(`Transcription of ${recordingTitle(state)} is done.`);
     } catch (e) {
       setStatus(`Transcription failed: ${e}`);
     }
@@ -136,7 +141,7 @@ function OpenRecording({ path, state, canUndo, canRedo }: { path: string; state:
 
   async function retranscribeSegment(index: number) {
     const segment = segments[index];
-    if (!segment || running || !selected) return;
+    if (!segment || segmentBusy || !selected) return;
     const modelId = retranscribeModelId || selected.regularModel;
     const why = await transcriptionBlocker([modelId]);
     if (why) {
@@ -144,7 +149,7 @@ function OpenRecording({ path, state, canUndo, canRedo }: { path: string; state:
       return;
     }
     try {
-      await transcribe(path, selected, { segment, modelId });
+      await transcribeSegment(path, selected, segment, modelId);
     } catch (e) {
       setStatus(`Transcription failed: ${e}`);
     }
@@ -211,10 +216,16 @@ function OpenRecording({ path, state, canUndo, canRedo }: { path: string; state:
               type="button"
               className={state.transcript_texts.some((t) => t) ? "" : "primary"}
               onClick={transcribeAll}
-              disabled={busyTranscribing}
+              disabled={queued || noAudio}
+              title={noAudio ? "The audio was deleted, so this can't be transcribed again" : undefined}
             >
-              {transcribingThis ? "Transcribing..." : "Transcribe"}
+              {transcribingThis ? "Transcribing..." : queued ? "Waiting to transcribe" : "Transcribe"}
             </button>
+            {queued && (
+              <button type="button" onClick={() => cancelTranscription(path)} title="The text so far stays">
+                Cancel
+              </button>
+            )}
             <button
               type="button"
               className={isSaved ? "active" : ""}
@@ -260,14 +271,41 @@ function OpenRecording({ path, state, canUndo, canRedo }: { path: string; state:
           </div>
         </div>
         {blocker && <Blocked blocker={blocker} onClose={() => setBlocker(null)} />}
-        {state.live_model && selected && state.live_model !== selected.regularModel && !transcribingThis && (
+        {failure && !queued && (
+          <div className="blocked" role="status">
+            <span>Transcription failed: {failure}</span>
+            <div className="blocked-actions">
+              <button type="button" onClick={() => retryTranscription(path)}>
+                Try again
+              </button>
+              <button type="button" className="link-button" onClick={() => cancelTranscription(path)}>
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
+        {position >= 0 && (
+          <p className="field-hint">
+            {queue.paused
+              ? "Waits until the call in progress is no longer being transcribed."
+              : position === 0
+                ? "Next in line, after the transcription that is running."
+                : `Number ${position + 1} in line.`}
+          </p>
+        )}
+        {noAudio && (
+          <p className="field-hint">
+            The audio of this recording was deleted to free up space. The transcript stays. Save a recording to keep its audio.
+          </p>
+        )}
+        {state.live_model && selected && state.live_model !== selected.regularModel && !queued && !noAudio && (
           <div className="notice" role="note">
             <span>
               Transcribed while recording with {state.live_model}, a smaller model that makes more mistakes.
               Transcribe again for a better transcript with {selected.regularModel}.
             </span>
             <div className="blocked-actions">
-              <button type="button" onClick={transcribeAll} disabled={busyTranscribing}>
+              <button type="button" onClick={transcribeAll}>
                 Transcribe again
               </button>
             </div>
@@ -295,7 +333,7 @@ function OpenRecording({ path, state, canUndo, canRedo }: { path: string; state:
         onRetranscribeModelChange={setRetranscribeModelId}
         onRetranscribe={retranscribeSegment}
         retranscribingIndex={retranscribingIndex >= 0 ? retranscribingIndex : null}
-        retranscribeDisabled={busyTranscribing}
+        retranscribeDisabled={segmentBusy}
         lineRequest={lineRequest}
       />
     </div>

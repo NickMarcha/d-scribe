@@ -8,6 +8,7 @@ mod paths;
 mod people;
 mod images;
 mod project;
+mod queue;
 mod search;
 mod session;
 mod transcription;
@@ -22,6 +23,7 @@ use project::{
     auto_save_project, delete_project, list_projects_with_meta,
     load_project, place_texts, purge_old_recent, save_project, SegmentText,
 };
+use queue::SegmentKey;
 use session::{
     finished_segments, flush_pending_if_elapsed, record_speaking_event, start_session, stop_session,
     SessionAudioPaths, SessionSegment, SessionState,
@@ -337,8 +339,9 @@ fn begin_recording(app: tauri::AppHandle, started_by: &'static str) -> Result<Op
     let chosen_mic = setting_str(&app, "mic_device_id");
     std::thread::spawn(move || warn_if_mic_differs(&chosen_mic));
 
-    let transcribe = setting_json(&app, "transcribe_while_recording").as_bool().unwrap_or(false)
-        && auto_record::rule_matches(&auto_record::rules(&app, "auto_transcribe_rules"), &call);
+    let allowed = auto_record::rule_matches(&auto_record::rules(&app, "auto_transcribe_rules"), &call);
+    TRANSCRIBE_AFTER_ALLOWED.store(allowed, std::sync::atomic::Ordering::SeqCst);
+    let transcribe = allowed && setting_json(&app, "transcribe_while_recording").as_bool().unwrap_or(false);
     if !transcribe {
         return Ok(None);
     }
@@ -349,6 +352,9 @@ fn begin_recording(app: tauri::AppHandle, started_by: &'static str) -> Result<Op
     }
     Ok(error)
 }
+
+/// The recording in progress passes `auto_transcribe_rules`, so "Transcribe after recording" applies.
+static TRANSCRIBE_AFTER_ALLOWED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The recording in progress leaves out your microphone while you're muted.
 static SILENCE_WHEN_MUTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -437,17 +443,36 @@ fn recording_in_progress() -> Option<InProgress> {
     })
 }
 
-/// The model and language to transcribe with while recording: the chosen language's smaller
-/// model, or its regular one. Without saved languages, the default English slot (as
-/// `DEFAULT_LANGUAGE_SLOTS` in `types.ts`).
-fn live_model_choice(app: &tauri::AppHandle) -> (String, Option<String>) {
+/// The language chosen in the window, from Settings. None without saved languages: then it's the
+/// default English slot (as `DEFAULT_LANGUAGE_SLOTS` in `types.ts`).
+fn chosen_language(app: &tauri::AppHandle) -> Option<serde_json::Value> {
     let slots = setting_json(app, "language_slots");
     let selected = setting_str(app, "selected_language_id");
-    let list = slots.as_array().filter(|l| !l.is_empty());
-    let slot = list.and_then(|l| l.iter().find(|s| s["id"] == selected.as_str()).or(l.first()));
-    let Some(slot) = slot else { return ("medium.en".into(), Some("en".into())) };
-    let text = |key: &str| slot[key].as_str().filter(|s| !s.is_empty()).map(String::from);
-    (text("liveModel").or(text("regularModel")).unwrap_or_default(), text("languageCode"))
+    let list = slots.as_array().filter(|l| !l.is_empty())?;
+    list.iter().find(|s| s["id"] == selected.as_str()).or(list.first()).cloned()
+}
+
+fn slot_text(slot: &serde_json::Value, key: &str) -> Option<String> {
+    slot[key].as_str().filter(|s| !s.is_empty()).map(String::from)
+}
+
+/// The model and language to transcribe with while recording: the chosen language's smaller
+/// model, or its regular one.
+fn live_model_choice(app: &tauri::AppHandle) -> (String, Option<String>) {
+    let Some(slot) = chosen_language(app) else { return ("medium.en".into(), Some("en".into())) };
+    (slot_text(&slot, "liveModel").or(slot_text(&slot, "regularModel")).unwrap_or_default(), slot_text(&slot, "languageCode"))
+}
+
+/// The models and language to transcribe with after a recording, as the Transcribe button does.
+fn regular_model_choice(app: &tauri::AppHandle) -> queue::AfterRecording {
+    match chosen_language(app) {
+        None => queue::AfterRecording { model_id: "medium.en".into(), english_model_id: None, language_code: Some("en".into()) },
+        Some(slot) => queue::AfterRecording {
+            model_id: slot_text(&slot, "regularModel").unwrap_or_default(),
+            english_model_id: slot_text(&slot, "englishModel"),
+            language_code: slot_text(&slot, "languageCode"),
+        },
+    }
 }
 
 fn dir_size(dir: &std::path::Path) -> u64 {
@@ -506,23 +531,15 @@ async fn measure_audio_level_command(
         .map_err(|e| e.to_string())?
 }
 
-/// A segment picked by its start and end time.
-#[derive(serde::Deserialize, serde::Serialize, Clone)]
-struct SegmentKey {
-    start_ms: u64,
-    end_ms: u64,
-}
-
 /// The recording just stopped, saved to `path`.
 #[derive(serde::Serialize)]
 struct StoppedRecording {
     path: String,
     state: SessionState,
-    /// With transcription on at Stop: the segments it hadn't done yet, to finish now.
-    untranscribed: Vec<SegmentKey>,
 }
 
-/// Stops recording, waits for the audio files and saves `recording.json` next to them.
+/// Stops recording, waits for the audio files and saves `recording.json` next to them. What is
+/// left to transcribe goes in the queue.
 #[tauri::command]
 async fn stop_recording(app: tauri::AppHandle) -> Result<Option<StoppedRecording>, String> {
     tauri::async_runtime::spawn_blocking(move || stop_and_save(&app))
@@ -552,21 +569,30 @@ fn stop_and_save(app: &tauri::AppHandle) -> Result<Option<StoppedRecording>, Str
     };
     let text = |seg: &SessionSegment| live.texts.get(&(seg.start_ms, seg.end_ms));
     state.transcript_texts = state.segments.iter().map(|seg| text(seg).cloned().unwrap_or_default()).collect();
-    let untranscribed = if live.was_on {
-        state
-            .segments
-            .iter()
-            .filter(|seg| text(seg).is_none())
-            .map(|seg| SegmentKey { start_ms: seg.start_ms, end_ms: seg.end_ms })
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let missing = state
+        .segments
+        .iter()
+        .filter(|seg| text(seg).is_none())
+        .map(|seg| SegmentKey { start_ms: seg.start_ms, end_ms: seg.end_ms })
+        .collect();
+    let after = (setting_json(app, "transcribe_after_recording").as_bool().unwrap_or(false)
+        && TRANSCRIBE_AFTER_ALLOWED.load(std::sync::atomic::Ordering::SeqCst))
+    .then(|| regular_model_choice(app));
+    let job = queue::after_recording(
+        state.segments.len(),
+        queue::LiveResult { was_on: live.was_on, model: live.model.clone(), language_code: live.language.clone(), missing },
+        after,
+    );
     if live.was_on || !live.texts.is_empty() {
         state.live_model = live.model;
     }
     let path = auto_save_project(&state)?;
-    Ok(Some(StoppedRecording { path, state, untranscribed }))
+    if let Some(job) = job {
+        if let Err(e) = queue::add(app, std::path::Path::new(&path), job) {
+            warn!("[queue] {}", e);
+        }
+    }
+    Ok(Some(StoppedRecording { path, state }))
 }
 
 #[tauri::command]
@@ -610,6 +636,7 @@ fn list_projects_with_meta_command(
 /// Deletes the recording's folder (transcript and audio).
 #[tauri::command]
 fn delete_project_command(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    let _ = queue::cancel(&app, std::path::Path::new(&path));
     delete_project(&app, std::path::Path::new(&path))
 }
 
@@ -618,9 +645,11 @@ fn purge_recent_command(
     app: tauri::AppHandle,
     retention_days: u64,
     max_bytes: u64,
+    text_retention_days: u64,
     keep_paths: Vec<String>,
 ) -> Result<u32, String> {
-    purge_old_recent(&app, retention_days, max_bytes, &keep_paths)
+    let limits = project::Limits { audio_days: retention_days, max_bytes, text_days: text_retention_days };
+    purge_old_recent(&app, limits, &keep_paths)
 }
 
 #[tauri::command]
@@ -897,12 +926,6 @@ fn transcription_blocker(app: tauri::AppHandle, model_ids: Vec<String>) -> Optio
     }
 }
 
-/// Texts are written to the recording this often, so a long job shows progress on disk.
-const WRITE_EVERY: usize = 20;
-
-/// Transcribes the recording at `path` (all segments, or `only` those) and writes the texts
-/// into its `recording.json`, matched to segments by time, so edits made meanwhile are kept.
-/// Each write is announced with `recording-changed`. Returns the texts placed.
 /// Lines in every transcript that hold all the words of `query`, newest recording first.
 #[tauri::command]
 async fn search_recordings(app: tauri::AppHandle, query: String, per_recording: usize) -> Result<Vec<search::Hit>, String> {
@@ -911,24 +934,97 @@ async fn search_recordings(app: tauri::AppHandle, query: String, per_recording: 
         .map_err(|e| e.to_string())?
 }
 
+/// Puts the whole recording in the transcription queue.
 #[tauri::command]
-async fn transcribe_recording(
+fn enqueue_transcription(
     app: tauri::AppHandle,
     path: String,
     model_id: String,
     english_model_id: Option<String>,
     language_code: Option<String>,
-    only: Option<Vec<SegmentKey>>,
-) -> Result<Vec<SegmentText>, String> {
-    let project = std::path::PathBuf::from(&path);
-    let state = load_project(&project)?;
+) -> Result<(), String> {
+    queue::add(&app, std::path::Path::new(&path), queue::Job::new(model_id, english_model_id, language_code, None))
+}
+
+#[tauri::command]
+fn retry_transcription(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    queue::retry(&app, std::path::Path::new(&path))
+}
+
+/// Takes a recording out of the queue, stops it when it's running, or dismisses its error.
+#[tauri::command]
+fn cancel_transcription(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    queue::cancel(&app, std::path::Path::new(&path))
+}
+
+#[tauri::command]
+fn transcription_queue() -> queue::View {
+    queue::view()
+}
+
+/// Transcribes one turn again, now. Not while a queued recording is being transcribed.
+#[tauri::command]
+async fn transcribe_segment(
+    app: tauri::AppHandle,
+    path: String,
+    model_id: String,
+    language_code: Option<String>,
+    segment: SegmentKey,
+) -> Result<(), String> {
+    let _whisper = queue::WHISPER.try_lock().map_err(|_| "A transcription is already running.")?;
+    let mut job = queue::Job::new(model_id, None, language_code, Some(vec![segment]));
+    transcribe_turns(&app, std::path::Path::new(&path), &mut job, |_| Ok(()), || false).await.map(|_| ())
+}
+
+/// Runs a queued job. What is left of it is saved with each batch of texts, so it can go on
+/// after a restart.
+async fn run_job(
+    app: &tauri::AppHandle,
+    path: &std::path::Path,
+    job: &mut queue::Job,
+    stop: impl Fn() -> bool,
+) -> Result<queue::Outcome, String> {
+    let outcome = transcribe_turns(app, path, job, |job| project::set_job(path, Some(job)), stop).await?;
+    if job.full && outcome == queue::Outcome::Finished {
+        // A full run replaces what the smaller model wrote while recording.
+        project::clear_live_model(path)?;
+        let _ = app.emit("recording-changed", serde_json::json!({ "path": path, "texts": [], "full": true }));
+    }
+    Ok(outcome)
+}
+
+/// "medium.en", or the model's name on its remote source.
+fn model_label(app: &tauri::AppHandle, id: &str) -> String {
+    let registry = setting_json(app, "model_registry");
+    let entry = registry.as_array().into_iter().flatten().find(|m| m["id"] == id && m["type"] == "remote");
+    entry.and_then(|e| slot_text(e, "modelName")).unwrap_or_else(|| id.to_string())
+}
+
+/// Texts are written to the recording this often, so a long job shows progress on disk.
+const WRITE_EVERY: usize = 20;
+
+/// Transcribes the turns `job` has left and writes the texts into the recording's
+/// `recording.json`, matched to segments by time, so edits made meanwhile are kept. Each write is
+/// announced with `recording-changed`, takes those turns off `job.only` and calls `written`.
+/// `stop` is asked before each turn.
+async fn transcribe_turns(
+    app: &tauri::AppHandle,
+    project: &std::path::Path,
+    job: &mut queue::Job,
+    written: impl Fn(&queue::Job) -> Result<(), String>,
+    stop: impl Fn() -> bool,
+) -> Result<queue::Outcome, String> {
+    let state = load_project(project)?;
+    if state.audio_removed {
+        return Err("The audio of this recording was deleted, so it can't be transcribed.".into());
+    }
     let loopback_path = state.audio_paths.loopback.clone().ok_or("No loopback audio")?;
     let mic_path = state.audio_paths.microphone.clone().ok_or("No microphone audio")?;
-    let language = language_code.unwrap_or_else(|| "auto".into());
+    let language = job.language_code.clone().unwrap_or_else(|| "auto".into());
 
-    let model = resolve_model(&app, &model_id)?;
-    let english = match english_model_id.filter(|e| !e.is_empty() && language != "en" && *e != model_id) {
-        Some(e) => match (&model, resolve_model(&app, &e)?) {
+    let model = resolve_model(app, &job.model_id)?;
+    let english = match job.english_model_id.as_ref().filter(|e| !e.is_empty() && language != "en" && **e != job.model_id) {
+        Some(e) => match (&model, resolve_model(app, e)?) {
             (ModelChoice::Local(_), ModelChoice::Local(p)) => Some(p),
             _ => None,
         },
@@ -939,8 +1035,8 @@ async fn transcribe_recording(
     let (remote_config, main_server, english_server) = match model {
         ModelChoice::Remote(config) => (Some(config), None, None),
         ModelChoice::Local(model) => {
-            let engine = ensure_engine(&app).await?;
-            let logs = paths::log_file_path(&app)?;
+            let engine = ensure_engine(app).await?;
+            let logs = paths::log_file_path(app)?;
             let main = WhisperServer::start(&engine, &model, &logs.with_file_name("whisper-server.log")).await?;
             let english = match english {
                 Some(p) => Some(WhisperServer::start(&engine, &p, &logs.with_file_name("whisper-server-en.log")).await?),
@@ -950,16 +1046,14 @@ async fn transcribe_recording(
         }
     };
 
-    let temp_dir = app_data_dir(&app)?.join("transcribe_temp");
+    let temp_dir = app_data_dir(app)?.join("transcribe_temp");
     std::fs::create_dir_all(&temp_dir).map_err(|e| e.to_string())?;
 
+    let mut left = job.only.clone().unwrap_or_else(|| project::segment_keys(&state));
     let todo: Vec<&SessionSegment> = state
         .segments
         .iter()
-        .filter(|seg| {
-            only.as_ref()
-                .map_or(true, |keys| keys.iter().any(|k| k.start_ms == seg.start_ms && k.end_ms == seg.end_ms))
-        })
+        .filter(|seg| left.iter().any(|k| k.start_ms == seg.start_ms && k.end_ms == seg.end_ms))
         .collect();
     log::info!(
         "[transcribe] {} segments, mode={}, language={}, english routing={}",
@@ -969,22 +1063,28 @@ async fn transcribe_recording(
         english_server.is_some()
     );
 
-    let mut placed = Vec::new();
-    let mut batch = Vec::new();
-    let write = |batch: &mut Vec<SegmentText>, placed: &mut Vec<SegmentText>| -> Result<(), String> {
+    let mut batch: Vec<SegmentText> = Vec::new();
+    let mut write = |batch: &mut Vec<SegmentText>| -> Result<(), String> {
         if batch.is_empty() {
             return Ok(());
         }
-        let done = place_texts(&project, batch)?;
+        let done = place_texts(project, batch)?;
+        let _ = app.emit("recording-changed", serde_json::json!({ "path": project, "texts": done }));
+        left.retain(|k| !batch.iter().any(|t| t.start_ms == k.start_ms && t.end_ms == k.end_ms));
         batch.clear();
-        let _ = app.emit("recording-changed", serde_json::json!({ "path": path, "texts": done }));
-        placed.extend(done);
-        Ok(())
+        job.only = Some(left.clone());
+        written(job)
     };
 
+    let mut outcome = queue::Outcome::Finished;
+    let mut failed = None;
     for (n, seg) in todo.iter().enumerate() {
+        if stop() {
+            outcome = queue::Outcome::Stopped;
+            break;
+        }
         let _ = app.emit("transcribe-progress", serde_json::json!({ "done": n, "total": todo.len() }));
-        let text = transcribe_one(
+        let result = transcribe_one(
             seg,
             if state.self_user_id.as_deref() == Some(seg.user_id.as_str()) { &mic_path } else { &loopback_path },
             &temp_dir.join(format!("seg_{}.wav", n)),
@@ -993,15 +1093,24 @@ async fn transcribe_recording(
             main_server.as_ref(),
             english_server.as_ref(),
         )
-        .await?;
-        batch.push(SegmentText { start_ms: seg.start_ms, end_ms: seg.end_ms, text });
+        .await;
+        match result {
+            Ok(text) => batch.push(SegmentText { start_ms: seg.start_ms, end_ms: seg.end_ms, text }),
+            // Keep what was done before it.
+            Err(e) => {
+                failed = Some(e);
+                break;
+            }
+        }
         if batch.len() >= WRITE_EVERY {
-            write(&mut batch, &mut placed)?;
+            write(&mut batch)?;
         }
     }
-    write(&mut batch, &mut placed)?;
-    let _ = app.emit("transcribe-progress", serde_json::json!({ "done": todo.len(), "total": todo.len() }));
-    Ok(placed)
+    write(&mut batch)?;
+    match failed {
+        Some(e) => Err(e),
+        None => Ok(outcome),
+    }
 }
 
 /// Text for one segment: empty for short or silent ones (whisper invents text there), an
@@ -1145,6 +1254,7 @@ pub fn run() {
             remove_old_engines(&paths::engines_dir(app.handle())?);
             tray::create(app.handle())?;
             auto_record::spawn(app.handle().clone());
+            queue::start(app.handle().clone());
             // The window starts hidden (tauri.conf.json); show it unless started with Windows.
             if !std::env::args().any(|a| a == tray::MINIMIZED_ARG) {
                 tray::show_main_window(app.handle());
@@ -1213,7 +1323,11 @@ pub fn run() {
             list_installed_model_names_command,
             open_models_dir_command,
             list_remote_models_command,
-            transcribe_recording,
+            enqueue_transcription,
+            retry_transcription,
+            cancel_transcription,
+            transcription_queue,
+            transcribe_segment,
             engine_status_command,
             gpu_devices_command,
             list_audio_devices_command,
@@ -1221,6 +1335,12 @@ pub fn run() {
             download_engine_command,
             remove_engine_command,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|_app, event| {
+            // A whisper-server would outlive the app. A job it was on goes on at the next start.
+            if let tauri::RunEvent::Exit = event {
+                transcription::stop_servers();
+            }
+        });
 }

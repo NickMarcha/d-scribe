@@ -29,7 +29,7 @@ import {
 const NEW_TEXTS = ["Hello from Alice.", "Bob replies here.", "Alice again later."];
 
 type Key = { start_ms: number; end_ms: number };
-type TranscribeCall = PendingCall<unknown> & { args: { path: string; only: Key[] | null } };
+type TranscribeCall = PendingCall<unknown> & { args: { path: string; segment?: Key } };
 let backend: ReturnType<typeof defaultBackend>;
 
 /** The backend finishes a transcription of A: texts for A's segments, by time. */
@@ -39,7 +39,7 @@ async function finishTranscription(call: TranscribeCall, texts: string[]) {
 
 /** The backend finishes re-transcribing the one segment it was asked for. */
 async function finishSegment(call: TranscribeCall, text: string) {
-  await act(async () => backend.completeTranscription(call, (call.args.only ?? []).map((k) => ({ ...k, text }))));
+  await act(async () => backend.completeTranscription(call, [{ ...call.args.segment!, text }]));
 }
 
 async function startTranscribingA() {
@@ -78,7 +78,6 @@ describe("transcription", () => {
 
     await user.click(screen.getByRole("button", { name: "Transcribe again" }));
     const call = (await backend.nextCall("transcribe_recording")) as TranscribeCall;
-    expect(call.args.only).toBeNull();
     await finishTranscription(call, NEW_TEXTS);
     await settle();
 
@@ -144,6 +143,7 @@ describe("transcription", () => {
     await settle(300);
 
     expect(backend.callsTo("transcribe_recording")).toHaveLength(1);
+    expect(backend.callsTo("transcribe_segment")).toHaveLength(0);
   });
 });
 
@@ -154,9 +154,9 @@ describe("re-transcribing one segment", () => {
     await openRecording(user, /Alpha server/);
     await showTranscriptTab(user, "Edit");
     await user.click(screen.getAllByRole("button", { name: "Re-transcribe" })[index]);
-    const call = (await backend.nextCall("transcribe_recording")) as TranscribeCall;
+    const call = (await backend.nextCall("transcribe_segment")) as TranscribeCall;
     const { start_ms, end_ms } = recordingA().segments[index];
-    expect(call.args.only).toEqual([{ start_ms, end_ms }]);
+    expect(call.args.segment).toEqual({ start_ms, end_ms });
     return { backend, user, call };
   }
 

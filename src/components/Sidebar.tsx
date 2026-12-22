@@ -14,7 +14,7 @@ import { setStatus } from "../status";
 export function Sidebar() {
   const projects = useRecordings();
   const ws = useWorkspace();
-  const [retentionShown, setRetentionShown] = useState({ days: 10, maxGb: 20 });
+  const [retentionShown, setRetentionShown] = useState({ days: 10, maxGb: 20, textDays: 0 });
   const activeRef = allTabs(ws.layout).find((t) => t.id === ws.activeTabId)?.ref;
 
   useEffect(() => {
@@ -71,6 +71,7 @@ export function Sidebar() {
           projects={projects}
           retentionDays={retentionShown.days}
           maxGb={retentionShown.maxGb}
+          textDays={retentionShown.textDays}
           activePath={activeRef?.kind === "recording" ? activeRef.path : null}
           onOpen={(path, how) => openTab({ kind: "recording", path }, { background: how?.background, split: how?.side ? "right" : undefined })}
           onSetSaved={saveOrUnsave}

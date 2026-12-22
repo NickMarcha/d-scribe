@@ -11,6 +11,8 @@ export interface Task {
   unit: "items" | "bytes";
   /** When the total became known, and how far along it was then. Used for the time left. */
   started?: { at: number; done: number };
+  /** The recording being transcribed, for the Cancel button. */
+  cancelPath?: string;
 }
 
 /** Maps a backend progress event to an update of the task. Return null to ignore the event. */
@@ -26,7 +28,8 @@ function emit() {
   subscribers.forEach((fn) => fn());
 }
 
-function update(id: string, changes: Partial<Task>) {
+/** Changes a running task; nothing happens when there is none with this id. */
+export function updateTask(id: string, changes: Partial<Task>) {
   tasks = tasks.map((t) => {
     if (t.id !== id) return t;
     const next = { ...t, ...changes };
@@ -36,6 +39,18 @@ function update(id: string, changes: Partial<Task>) {
     }
     return next;
   });
+  emit();
+}
+
+/** Shows a task that ends with `endTask`. `runTask` does both around a promise. */
+export function startTask(id: string, label: string) {
+  tasks = [...tasks.filter((t) => t.id !== id), { id, label, done: 0, total: null, unit: "items" }];
+  emit();
+}
+
+export function endTask(id: string) {
+  if (!tasks.some((t) => t.id === id)) return;
+  tasks = tasks.filter((t) => t.id !== id);
   emit();
 }
 
@@ -58,20 +73,18 @@ export async function runTask<T>(
   listeners: TaskListener[],
   fn: () => Promise<T>,
 ): Promise<T> {
-  tasks = [...tasks.filter((t) => t.id !== id), { id, label, done: 0, total: null, unit: "items" }];
-  emit();
+  startTask(id, label);
   const unlisteners = listeners.map((l) =>
     listen(l.event, (e) => {
       const changes = l.map(e.payload);
-      if (changes) update(id, changes);
+      if (changes) updateTask(id, changes);
     }),
   );
   try {
     return await fn();
   } finally {
     unlisteners.forEach((u) => u.then((off) => off()));
-    tasks = tasks.filter((t) => t.id !== id);
-    emit();
+    endTask(id);
   }
 }
 

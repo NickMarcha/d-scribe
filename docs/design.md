@@ -576,6 +576,8 @@ default_language_id: string  // was selected_language_id
 - If the job hits a blocker (model removed, engine missing), the recording is `failed` with the blocker, the queue pauses, and the task bar shows the reason with its fix button. It resumes on `installed-changed` or a settings change.
 - Commands: `enqueue_transcription(path, language_id?)`, `cancel_transcription(path)`, `queue_state()`. Event: `queue-changed`.
 
+Built, with these differences: the job is stored as `transcription` in `recording.json` with the models it was queued with, so changing the language's model later doesn't change what is waiting; the queue is first in, first out (audio waiting for transcription isn't purged, so nothing has to go first); a failed job doesn't pause the queue, it waits with its error and Try again; the setting is `transcribe_after_recording`; commands are `enqueue_transcription`, `retry_transcription`, `cancel_transcription` and `transcription_queue`, and the event is `transcription-queue`. The queue also waits while a call is being transcribed live.
+
 **Retention.** `purge_old_recent` deletes unsaved recordings by age and size. Three rules keep it from fighting the queue:
 
 1. Purge never deletes a recording that is `pending`, running, the one being recorded, or open in a tab. `purge_recent_command` takes `keep_paths: Vec<String>` instead of one `keep_path`, and the backend adds its own.
@@ -811,7 +813,7 @@ Kept as they are: `user_labels` and `speaker_name`. They are the last step of na
 | `language_slots` | becomes `languages`, with `model`, optional `liveModel`, optional `englishModel` |
 | `selected_language_id` | becomes `default_language_id` |
 | `transcribe_while_recording` | new, boolean, default false |
-| `auto_transcribe` | new, `"off"` or `"all"`, default `"off"` |
+| `transcribe_after_recording` | new, boolean, default false: queue each recording when it stops |
 | `recent_text_retention_days` | new, days to keep an unsaved recording's text after its audio is gone, 0 = forever (default) |
 | `silence_mic_when_muted` | new, default `true`: write silence to `you.wav` while you are self-muted in Discord |
 | `auto_record_rules`, `auto_transcribe_rules` | new (phase 5), `{ mode, items }`, default `{ mode: "except", items: [] }` |
