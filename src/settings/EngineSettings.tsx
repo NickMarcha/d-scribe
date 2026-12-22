@@ -17,7 +17,7 @@ type Download = Exclude<Kind, "system">;
 
 const ENGINES: { kind: Download; label: string; size: string; linuxSize?: string }[] = [
   { kind: "cuda", label: "NVIDIA GPU", size: "650 MB" },
-  { kind: "vulkan", label: "GPU (Vulkan)", size: "19 MB", linuxSize: "20 MB" },
+  { kind: "vulkan", label: "GPU (Vulkan)", size: "19 MB", linuxSize: "21 MB" },
   { kind: "cpu", label: "CPU", size: "8 MB", linuxSize: "10 MB" },
 ];
 

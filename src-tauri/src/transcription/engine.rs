@@ -40,7 +40,7 @@ fn asset(kind: EngineKind) -> Option<Asset> {
     Some(Asset { url, sha256 })
 }
 
-/// These run on glibc 2.34 or newer (Ubuntu 22.04, Debian 12, Fedora 35).
+/// These run on glibc 2.34 or newer (Ubuntu 22.04, Debian 12, Fedora 36).
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn asset(kind: EngineKind) -> Option<Asset> {
     let (url, sha256) = match kind {
