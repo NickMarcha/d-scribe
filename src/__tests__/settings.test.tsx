@@ -95,7 +95,7 @@ describe("settings reach the recording tabs", () => {
     await openRecording(user, /Alpha server/);
     await clickTranscribe(user);
     expect(await screen.findByText("The large-v3 model isn't downloaded.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Download large-v3" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Download large-v3 (2.9 GB)" })).toBeInTheDocument();
     expect(backend.callsTo("transcribe_recording")).toHaveLength(0);
 
     const call = await startModelDownloadInSettings(user, backend, "large-v3");

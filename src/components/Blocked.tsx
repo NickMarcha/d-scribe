@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { Blocker } from "../blockers";
 import { downloadModel } from "../installed";
 import { openSettings, sectionForBlocker } from "../navigation";
+import { sizeNote } from "../settings/models";
 
 /**
  * Says why a control can't do its job, with one button that goes to the fix. Shown under the
@@ -31,7 +32,7 @@ export function Blocked({ blocker, onClose }: { blocker: Blocker; onClose: () =>
       <div className="blocked-actions">
         {blocker.code === "model-missing" && blocker.model ? (
           <button type="button" onClick={() => download(blocker.model!)} disabled={busy}>
-            {busy ? `Downloading ${blocker.model}...` : `Download ${blocker.model}`}
+            {busy ? `Downloading ${blocker.model}...` : `Download ${blocker.model}${sizeNote(blocker.model)}`}
           </button>
         ) : (
           <button

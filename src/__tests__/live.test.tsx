@@ -83,7 +83,7 @@ describe("transcribe while recording", () => {
 
     await user.click(screen.getByRole("switch", SWITCH));
     expect(await screen.findByText("The base.en model isn't downloaded.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Download base.en" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Download base.en (141 MB)" })).toBeInTheDocument();
     expect(backend.callsTo("set_live_transcription")).toHaveLength(0);
     expect(screen.getByRole("switch", SWITCH)).not.toBeChecked();
   });
