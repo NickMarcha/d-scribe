@@ -299,6 +299,14 @@ export class FakeBackend {
     }
   }
 
+  /** Why auto-record leaves out the call you're in (`auto_record::Skipped`). */
+  skipped: { item: { kind: string; id: string; name: string } | null } | null = null;
+
+  setSkipped(skipped: FakeBackend["skipped"]) {
+    this.skipped = skipped;
+    this.emit("auto-record-skipped", clone(skipped));
+  }
+
   /** Auto-record starts a recording (the backend does this on its own). */
   autoStart(channelName = "general", transcribeError: string | null = null) {
     this.inProgress = { startedBy: "auto", elapsedMs: 0, segments: [], live: LIVE_OFF };
@@ -431,6 +439,8 @@ export class FakeBackend {
         return null;
       case "get_channel_info_command":
         return null;
+      case "auto_record_skipped":
+        return clone(this.skipped);
       case "get_app_data_dir":
         return "C:\\fake\\d-scribe";
       case "get_log_file_path":

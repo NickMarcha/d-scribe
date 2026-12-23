@@ -612,6 +612,7 @@ fn get_channel_info_command() -> Result<Option<serde_json::Value>, String> {
             "self_username": self_username,
             // Everyone in the voice channel, including you.
             "member_count": c.user_labels.len(),
+            "participants": c.participants,
         })
     }))
 }
@@ -1304,6 +1305,7 @@ pub fn run() {
             discord_accounts,
             forget_discord_account,
             get_channel_info_command,
+            auto_record::auto_record_skipped,
             start_recording,
             stop_recording,
             set_live_transcription,

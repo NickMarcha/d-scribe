@@ -6,7 +6,7 @@ import { render } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { mockWindows } from "@tauri-apps/api/mocks";
 import { defaultBackend, recordingC } from "./fakeBackend";
-import { renderApp, screen, waitFor, within } from "./ui";
+import { act, renderApp, screen, waitFor, within } from "./ui";
 
 afterEach(() => {
   delete (window as any).__TAURI_INTERNALS__?.metadata;
@@ -65,6 +65,24 @@ describe("rules", () => {
     await waitFor(() => expect(backend.settings.auto_record_rules).toEqual({ mode: "except", items: [{ kind: "person", id: "u2", name: "Bob" }] }));
     expect(screen.getByRole("button", { name: "Auto-record calls with Bob" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Don't transcribe calls with Bob while recording" })).toBeInTheDocument();
+  });
+
+  it("says when the list keeps auto-record out of the call you're in, and records it anyway", async () => {
+    const backend = defaultBackend({ people: { u2: { username: "bob", alias: "Bobby" } } });
+    backend.skipped = { item: { kind: "person", id: "u2", name: "bob" } };
+    backend.nextRecording = recordingC();
+    const user = await renderApp();
+    expect(await screen.findByText(/your auto-record list leaves out calls with Bobby/)).toBeInTheDocument();
+
+    act(() => backend.setSkipped({ item: null }));
+    expect(await screen.findByText(/this call isn't on your auto-record list/)).toBeInTheDocument();
+    act(() => backend.setSkipped(null));
+    expect(await screen.findByRole("button", { name: "Start recording" })).toBeInTheDocument();
+
+    act(() => backend.setSkipped({ item: { kind: "channel", id: "c3", name: "voice" } }));
+    await user.click(await screen.findByRole("button", { name: "Record anyway" }));
+    expect(await screen.findByTitle("Show the recording")).toBeInTheDocument();
+    expect(screen.queryByText(/leaves out/)).toBeNull();
   });
 
   it("the recording in progress can keep its channel or server out of automatic recording", async () => {

@@ -8,6 +8,7 @@
 
 use crate::discord_rpc::{get_channel_info, ChannelInfo};
 use serde::{Deserialize, Serialize};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::Emitter;
 
@@ -79,17 +80,45 @@ impl Call {
     }
 }
 
-/// Whether the switch these rules belong to applies to this call.
-pub fn rule_matches(rules: &Rules, call: &Call) -> bool {
-    let listed = rules.items.iter().any(|item| match item.kind {
+/// The first item on the list this call falls under.
+fn listed<'a>(rules: &'a Rules, call: &Call) -> Option<&'a RuleItem> {
+    rules.items.iter().find(|item| match item.kind {
         RuleKind::Server => call.guild_id.as_deref() == Some(item.id.as_str()),
         RuleKind::Channel => call.channel_id == item.id,
         RuleKind::Person => call.other_person.as_deref() == Some(item.id.as_str()),
-    });
+    })
+}
+
+/// Whether the switch these rules belong to applies to this call.
+pub fn rule_matches(rules: &Rules, call: &Call) -> bool {
     match rules.mode {
-        RuleMode::Except => !listed,
-        RuleMode::Only => listed,
+        RuleMode::Except => listed(rules, call).is_none(),
+        RuleMode::Only => listed(rules, call).is_some(),
     }
+}
+
+/// Why the rules keep auto-record out of the call you are in, for the sidebar.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Skipped {
+    /// The exception the call falls under; None when it isn't on an "only these calls" list.
+    pub item: Option<RuleItem>,
+}
+
+/// Set while auto-record would be recording this call if it weren't for the rules.
+pub fn skipped(input: &Input) -> Option<Skipped> {
+    let call = input.call.filter(|c| c.members >= 2)?;
+    if !input.on || input.recording || rule_matches(input.rules, call) {
+        return None;
+    }
+    Some(Skipped { item: listed(input.rules, call).cloned() })
+}
+
+static SKIPPED: Mutex<Option<Skipped>> = Mutex::new(None);
+
+/// What `auto-record-skipped` said last, for a window that loads later.
+#[tauri::command]
+pub fn auto_record_skipped() -> Option<Skipped> {
+    SKIPPED.lock().unwrap().clone()
 }
 
 /// What auto-record sees on one tick.
@@ -197,6 +226,14 @@ pub fn spawn(app: tauri::AppHandle) {
                 call: call.as_ref(),
                 recording: crate::is_recording(),
             };
+            let skip = skipped(&input);
+            if *SKIPPED.lock().unwrap() != skip {
+                if skip.is_some() {
+                    log::info!("[auto-record] Not recording this call because of the auto-record rules");
+                }
+                *SKIPPED.lock().unwrap() = skip.clone();
+                let _ = app.emit("auto-record-skipped", skip);
+            }
             match auto.step(input, Instant::now()) {
                 Action::Nothing => {}
                 Action::Start => {
@@ -358,6 +395,23 @@ mod tests {
         // Rules are checked at the start only: who joins later never stops it.
         w.rules.mode = RuleMode::Only;
         assert_eq!(w.tick(Some(&call("c2", 3))), Action::Nothing);
+    }
+
+    #[test]
+    fn says_which_rule_keeps_a_call_out() {
+        let sam = item(RuleKind::Person, "sam");
+        let mut rules = Rules { mode: RuleMode::Except, items: vec![item(RuleKind::Server, "g9"), sam.clone()] };
+        let check = |rules: &Rules, on, recording, call: Option<&Call>| skipped(&Input { on, rules, call, recording });
+        assert_eq!(check(&rules, true, false, Some(&dm("sam"))), Some(Skipped { item: Some(sam) }));
+        assert_eq!(check(&rules, true, false, Some(&dm("alex"))), None, "not on the list");
+        assert_eq!(check(&rules, false, false, Some(&dm("sam"))), None, "auto-record is off");
+        assert_eq!(check(&rules, true, true, Some(&dm("sam"))), None, "you record it yourself");
+        assert_eq!(check(&rules, true, false, None), None, "no call");
+        let alone = Call { members: 1, ..dm("sam") };
+        assert_eq!(check(&rules, true, false, Some(&alone)), None, "nobody else is there");
+        rules.mode = RuleMode::Only;
+        assert_eq!(check(&rules, true, false, Some(&dm("alex"))), Some(Skipped { item: None }));
+        assert_eq!(check(&rules, true, false, Some(&dm("sam"))), None);
     }
 
     #[test]

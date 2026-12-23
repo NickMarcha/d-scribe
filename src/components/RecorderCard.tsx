@@ -1,8 +1,13 @@
 import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { Blocked } from "./Blocked";
 import type { Blocker } from "../blockers";
 import { useLanguage } from "../language";
+import { openSettings } from "../navigation";
+import { resolveName, usePeople } from "../people";
 import { startRecording, stopRecording, useRecorder } from "../recorder";
+import { callsLabel, type RuleItem } from "../rules";
 import { openTab } from "../workspace/store";
 import { formatMs } from "./transcriptOps";
 
@@ -12,6 +17,7 @@ export function RecorderCard() {
   const { slots, selected, choose } = useLanguage();
   const [blocker, setBlocker] = useState<Blocker | null>(null);
   const now = useNow(rec.recording);
+  const skipped = useSkipped();
 
   async function start() {
     setBlocker(null);
@@ -51,10 +57,45 @@ export function RecorderCard() {
           ))}
         </select>
         <button type="button" className="primary" onClick={start}>
-          Start recording
+          {skipped ? "Record anyway" : "Start recording"}
         </button>
       </div>
+      {skipped && <SkippedNotice item={skipped.item} />}
       {blocker && <Blocked blocker={blocker} onClose={() => setBlocker(null)} />}
+    </div>
+  );
+}
+
+/** The backend's `auto_record::Skipped`: the exception, or null when the call isn't on an "only these" list. */
+interface Skipped {
+  item: RuleItem | null;
+}
+
+/** Why auto-record leaves out the call you're in, if its rules do. */
+function useSkipped() {
+  const [skipped, setSkipped] = useState<Skipped | null>(null);
+  useEffect(() => {
+    const unlisten = listen<Skipped | null>("auto-record-skipped", (e) => setSkipped(e.payload));
+    unlisten
+      .then(() => invoke<Skipped | null>("auto_record_skipped"))
+      .then(setSkipped)
+      .catch((e) => console.error("Could not read why auto-record is waiting:", e));
+    return () => {
+      unlisten.then((fn) => fn());
+    };
+  }, []);
+  return skipped;
+}
+
+function SkippedNotice({ item }: { item: RuleItem | null }) {
+  const people = usePeople();
+  const named = item?.kind === "person" && people[item.id] ? { ...item, name: resolveName(item.id, null, people) } : item;
+  return (
+    <div className="field-hint" role="status">
+      Not recording: {named ? `your auto-record list leaves out ${callsLabel(named)}` : "this call isn't on your auto-record list"}.{" "}
+      <button type="button" className="link-button" onClick={() => openSettings("recording")}>
+        Change
+      </button>
     </div>
   );
 }
