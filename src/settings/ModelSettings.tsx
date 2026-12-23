@@ -5,7 +5,7 @@ import { EngineSettings } from "./EngineSettings";
 import { useTasks } from "../tasks";
 import { clearDownloadError, downloadModel, useDownloadErrors } from "../installed";
 import { setStatus } from "../status";
-import { WHISPER_MODELS, useModels, type RegistryModel, type RemoteSource } from "./models";
+import { WHISPER_MODELS, sizeNote, useModels, type RegistryModel, type RemoteSource } from "./models";
 
 /** Engines, Whisper models on this machine, and remote sources with their models. */
 export function ModelSettings() {
@@ -114,7 +114,7 @@ export function ModelSettings() {
                   <>
                     <span className="model-status-missing">Not installed</span>
                     <button type="button" className="model-download-btn" onClick={() => download(r.id)} disabled={downloadingModel !== null}>
-                      {downloadingModel === r.id ? "Downloading..." : "Download"}
+                      {downloadingModel === r.id ? "Downloading..." : `Download${sizeNote(r.id)}`}
                     </button>
                   </>
                 )}
@@ -148,7 +148,7 @@ export function ModelSettings() {
           <select value={integratedChoice} onChange={(e) => setAddIntegratedModel(e.target.value)}>
             {integratedNotInRegistry.map((id) => (
               <option key={id} value={id}>
-                {id}
+                {id + sizeNote(id)}
               </option>
             ))}
             {allIntegratedAdded && <option value="">All added</option>}

@@ -33,7 +33,7 @@ pub const MODEL_SOURCES: &[(&str, &str, &str, &str)] = &[
         "small.en",
         "ggerganov/whisper.cpp",
         "ggml-small.en.bin",
-        "ggml-small.bin",
+        "ggml-small.en.bin",
     ),
     (
         "small",
@@ -171,4 +171,17 @@ pub fn list_installed_model_names(models_dir: &Path) -> Vec<String> {
         }
     }
     names
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_model_has_its_own_file() {
+        let mut files: Vec<_> = MODEL_SOURCES.iter().map(|(_, _, _, local)| *local).collect();
+        files.sort();
+        files.dedup();
+        assert_eq!(files.len(), MODEL_SOURCES.len());
+    }
 }

@@ -57,7 +57,7 @@ describe("baseline", () => {
     await goToTab(user, "Settings");
     await openManageModels(user);
     expect(within(modelRow("large-v3")).getByText("Not installed")).toBeInTheDocument();
-    await user.click(within(modelRow("large-v3")).getByRole("button", { name: "Download" }));
+    await user.click(within(modelRow("large-v3")).getByRole("button", { name: "Download (2.9 GB)" }));
     const call = await backend.nextCall<string>("download_model_command");
     backend.emit("download-progress", { modelName: "large-v3", bytesDownloaded: 50 * 1024 ** 2, totalBytes: 100 * 1024 ** 2 });
     expect(await screen.findByText(/50 MB of 100 MB/)).toBeInTheDocument();
@@ -87,7 +87,7 @@ describe("baseline", () => {
     const user = await renderApp();
     await goToTab(user, "Settings");
     await openManageModels(user);
-    await user.click(within(modelRow("large-v3")).getByRole("button", { name: "Download" }));
+    await user.click(within(modelRow("large-v3")).getByRole("button", { name: "Download (2.9 GB)" }));
     const call = await backend.nextCall("download_model_command");
     await act(async () => call.reject("Network unreachable while fetching large-v3"));
 

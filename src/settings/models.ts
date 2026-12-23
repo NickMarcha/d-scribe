@@ -1,12 +1,34 @@
 import { setSetting, useSetting } from "../settingsStore";
 import { useInstalledModels } from "../installed";
+import { formatSize } from "../components/RecordingsOverview";
 import { DEFAULT_LANGUAGE_SLOTS, type LanguageSlot } from "../types";
 
-export const WHISPER_MODELS = [
-  "tiny.en", "base.en", "small.en", "medium.en",
-  "tiny", "base", "small", "medium", "large-v3", "large-v3-turbo",
-  "nb-whisper-tiny", "nb-whisper-base", "nb-whisper-small", "nb-whisper-medium", "nb-whisper-large",
-];
+/** Whisper models to download (`MODEL_SOURCES` in the backend) and their file sizes on Hugging Face, in bytes. */
+const MODEL_BYTES: Record<string, number> = {
+  "tiny.en": 77704715,
+  "base.en": 147964211,
+  "small.en": 487614201,
+  "medium.en": 1533774781,
+  tiny: 77691713,
+  base: 147951465,
+  small: 487601967,
+  medium: 1533763059,
+  "large-v3": 3095033483,
+  "large-v3-turbo": 1624555275,
+  "nb-whisper-tiny": 77691730,
+  "nb-whisper-base": 147951482,
+  "nb-whisper-small": 487601984,
+  "nb-whisper-medium": 1533763076,
+  "nb-whisper-large": 3095033483,
+};
+
+export const WHISPER_MODELS = Object.keys(MODEL_BYTES);
+
+/** " (2.9 GB)" after a model's name or a Download button; empty for a model we don't know. */
+export function sizeNote(model: string) {
+  const bytes = MODEL_BYTES[model];
+  return bytes ? ` (${formatSize(bytes)})` : "";
+}
 
 export const DEFAULT_REGISTRY: RegistryModel[] = [
   { id: "base.en", type: "integrated" },

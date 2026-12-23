@@ -112,7 +112,7 @@ describe("settings window", () => {
     const user = await renderSettingsWindow();
     await user.click(screen.getByRole("button", { name: "Models" }));
     const row = await screen.findByText("Not installed");
-    await user.click(within(row.parentElement!).getByRole("button", { name: "Download" }));
+    await user.click(within(row.parentElement!).getByRole("button", { name: /^Download \(/ }));
 
     await waitFor(() =>
       expect(backend.calls.filter((c) => c.cmd === "plugin:event|emit_to").map((c) => c.args.event)).toContain("run-download"),
