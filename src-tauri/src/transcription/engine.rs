@@ -52,7 +52,7 @@ fn asset(kind: EngineKind) -> Option<Asset> {
         ),
         EngineKind::Vulkan => (
             format!("https://github.com/NickMarcha/d-scribe/releases/download/engine-{RELEASE}/whisper-bin-linux-vulkan-x64.tar.gz"),
-            "0000000000000000000000000000000000000000000000000000000000000000",
+            "3c623940c9c438867b4d32d1822a179829895c055a6d23be5f2405862abbe0f3",
         ),
     };
     Some(Asset { url, sha256 })
