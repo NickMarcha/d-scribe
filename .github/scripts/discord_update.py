@@ -13,12 +13,17 @@ LIMIT = 2000  # Discord message length limit
 
 
 def changes(body: str) -> list[str]:
-    """Turns GitHub's generated "* Title by @user in <PR url>" lines into "- Title ([#2](url))"."""
+    """Turns GitHub's generated "* Title by @user in <PR url>" lines into "- Title ([#2](url))".
+
+    Bullets written by hand are kept as they are.
+    """
     lines = []
     for line in body.splitlines():
         m = re.match(r"^\* (.+?) by @\S+ in (https://github\.com/\S+/pull/(\d+))\s*$", line)
         if m:
             lines.append(f"- {m.group(1)} ([#{m.group(3)}](<{m.group(2)}>))")
+        elif re.match(r"^[*-] ", line) and "made their first contribution" not in line:
+            lines.append(f"- {line[2:].strip()}")
     return lines
 
 
