@@ -79,7 +79,7 @@ Settings has buttons to open these folders. Nothing is uploaded unless you set u
 
 ## Developing d-scribe
 
-d-scribe is a [Tauri 2](https://tauri.app) app: React and TypeScript for the window, Rust for recording, Discord and transcription. It only builds for Windows, because audio capture uses WASAPI.
+d-scribe is a [Tauri 2](https://tauri.app) app: React and TypeScript for the window, Rust for recording, Discord and transcription. The installer is for Windows. It also builds and runs on Linux with PipeWire, for now only from source.
 
 ### Run from source
 
