@@ -6,6 +6,11 @@ import { clearMocks } from "@tauri-apps/api/mocks";
 // Autosave in the app waits up to 800 ms, so give async queries some room.
 configure({ asyncUtilTimeout: 4000 });
 
+// Newer versions of Node have a localStorage of their own, which is undefined without a file to
+// keep it in and hides jsdom's.
+const { jsdom } = globalThis as unknown as { jsdom: { window: Window } };
+Object.defineProperty(globalThis, "localStorage", { value: jsdom.window.localStorage, configurable: true });
+
 // jsdom lacks these.
 class FakeResizeObserver {
   observe() {}
