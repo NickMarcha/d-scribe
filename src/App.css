@@ -11,6 +11,16 @@
   --text: #1c1917;
   --text-muted: #57534e;
   --accent: #0f766e;
+  /* People: initials on one of eight colours, picked by user id (`images.ts` colorOf). White text passes 4.5:1 on each. */
+  --speaker-text: #fff;
+  --speaker-1: #a16207;
+  --speaker-2: #0f766e;
+  --speaker-3: #4d7c0f;
+  --speaker-4: #1d4ed8;
+  --speaker-5: #7e22ce;
+  --speaker-6: #be123c;
+  --speaker-7: #0e7490;
+  --speaker-8: #57534e;
   --accent-hover: #115e59;
   --accent-fg: #ffffff;
   --accent-text: #0f766e;
@@ -31,6 +41,9 @@
   line-height: 1.5;
   color: var(--text);
   background-color: var(--bg);
+  /* Native controls (select lists) follow the page, not the system theme: WebKitGTK under a
+     dark GTK theme otherwise draws light text on our light fields. */
+  color-scheme: light;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -38,6 +51,7 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
+    color-scheme: dark;
     --bg: #18181b;
     --surface: #27272a;
     --surface-hover: #323236;
@@ -113,6 +127,23 @@ button:focus-visible {
   outline-offset: 1px;
 }
 
+/* Our own dropdown arrow: WebKitGTK otherwise draws selects with the GTK theme, tall and boxed,
+   and differently on each system. The arrow is two gradients in the text color. */
+select {
+  appearance: none;
+  padding-right: 28px;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: right 14px center, right 10px center;
+  background-size: 4px 4px, 4px 4px;
+  background-repeat: no-repeat;
+  text-overflow: ellipsis;
+}
+
+select:not(:disabled) {
+  cursor: pointer;
+}
+
 input[type="checkbox"],
 input[type="radio"] {
   padding: 0;
@@ -141,6 +172,41 @@ button:disabled {
   cursor: not-allowed;
 }
 
+/* The one main action in a place (Start recording, Transcribe a new recording). */
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+
+button.primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+/* Bars and headers: buttons and selects have no box until hovered, so a row of actions reads as
+   one line instead of a row of boxes. Inputs keep their border; the main action stays filled. */
+:is(.app-toolbar, .session-head, .transcript-toolbar, .bottom-bar, .sidebar-section-head, .recordings-search)
+  :is(button, select):not(.primary, .stop-btn, .link-button, .transcript-tabs *, .sidebar-tabs *, .menu-panel *) {
+  background-color: transparent;
+  border-color: transparent;
+}
+
+:is(.app-toolbar, .session-head, .transcript-toolbar, .bottom-bar, .sidebar-section-head, .recordings-search)
+  :is(button, select):not(.primary, .stop-btn, .link-button, .transcript-tabs *, .sidebar-tabs *, .menu-panel *, .active):hover:not(:disabled) {
+  background-color: var(--surface-hover);
+  border-color: transparent;
+}
+
+:is(.app-toolbar, .session-head, .transcript-toolbar, .bottom-bar, .sidebar-section-head, .recordings-search)
+  button.active:not(.primary, .transcript-tabs *, .sidebar-tabs *, .menu-panel *),
+:is(.app-toolbar, .session-head, .transcript-toolbar, .bottom-bar, .sidebar-section-head, .recordings-search)
+  button.active:not(.primary, .transcript-tabs *, .sidebar-tabs *, .menu-panel *):hover:not(:disabled) {
+  background-color: var(--accent-soft);
+  border-color: transparent;
+  color: var(--accent-text);
+}
+
 button.active {
   background: var(--accent);
   border-color: var(--accent);
@@ -152,74 +218,390 @@ button.active:hover:not(:disabled) {
   border-color: var(--accent-hover);
 }
 
-/* App shell */
+/* App shell: top bar, three columns, bottom bar. Only the columns' insides scroll. */
 
 .app {
-  min-height: 100vh;
+  height: 100vh;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
+  box-sizing: border-box;
+  /* The windows have no system frame, so draw an edge to tell them apart when they overlap. */
+  border: 1px solid var(--border-strong);
+}
+
+/* Maximized, the edge would only take space. */
+:root[data-maximized] .app {
+  border: none;
+}
+
+.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
 }
 
 .app-toolbar {
-  position: sticky;
-  top: 0;
-  z-index: 100;
+  flex: none;
   height: 48px;
   display: flex;
   align-items: center;
-  gap: 24px;
-  padding: 0 24px;
+  gap: 16px;
+  padding: 0 16px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
 
 .app-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-weight: 600;
 }
 
-.tabs {
-  display: flex;
-  align-self: stretch;
-  gap: 4px;
-}
-
-.tabs button {
-  border: none;
-  border-bottom: 2px solid transparent;
-  border-radius: 0;
-  background: transparent;
-  color: var(--text-muted);
-  padding: 0 8px;
-}
-
-.tabs button:hover:not(:disabled) {
-  background: transparent;
-  color: var(--text);
-}
-
-.tabs button.active,
-.tabs button.active:hover:not(:disabled) {
-  background: transparent;
-  color: var(--text);
-  border-bottom-color: var(--accent);
+.app-logo {
+  border-radius: 4px;
 }
 
 .toolbar-right {
   margin-left: auto;
+  align-self: stretch;
   display: flex;
   align-items: center;
   gap: 16px;
 }
 
-.tab-content {
-  width: 100%;
-  max-width: 960px;
-  padding: 24px;
+/* The app is its own title bar: nothing in it selects text, so dragging moves the window. */
+.app-toolbar {
+  user-select: none;
+  -webkit-user-select: none;
 }
 
-.paths-hint {
-  margin-top: 24px;
+.window-buttons {
+  align-self: stretch;
+  display: flex;
+  margin-right: -16px;
+}
+
+.app-toolbar .window-buttons button {
+  width: 44px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0;
+  color: var(--text-muted);
+}
+
+.app-toolbar .window-buttons button:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.app-toolbar .window-buttons .window-close:hover:not(:disabled) {
+  background-color: var(--danger);
+  color: var(--accent-fg);
+}
+
+.shell {
+  flex: 1;
+  min-height: 0;
+}
+
+.shell-sidebar,
+.shell-details {
+  background: var(--surface);
+}
+
+.shell-main {
+  min-width: 0;
+  display: flex;
+}
+
+.shell-separator {
+  flex: none;
+  width: 1px;
+  background: var(--border);
+  position: relative;
+}
+
+/* A wider hit area than the 1px line. */
+.shell-separator::after {
+  content: "";
+  position: absolute;
+  inset: 0 -3px;
+}
+
+/* Beside a collapsed column there is nothing to drag. */
+.shell-separator--hidden {
+  display: none;
+}
+
+.shell-separator:hover,
+.shell-separator[data-separator-state="drag"] {
+  background: var(--accent);
+}
+
+/* Sidebar */
+
+.sidebar {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.recorder-card {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.recorder-card-row {
+  display: flex;
+  gap: 8px;
+}
+
+.recorder-card-row select {
+  flex: 1;
+  min-width: 0;
+}
+
+.recorder-card--on {
+  flex-direction: row;
+  align-items: center;
+}
+
+.recorder-card-open,
+.recorder-card-open:hover:not(:disabled) {
+  flex: 1;
+  text-align: left;
+  background: transparent;
+  border-color: transparent;
+  padding: 4px 0;
+}
+
+.recorder-card-open:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.recorder-card-time {
+  margin-left: 6px;
+  font-family: var(--font-mono);
   font-size: 13px;
+  color: var(--text-muted);
+}
+
+.sidebar-section-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px 6px;
+}
+
+.sidebar-section-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.sidebar-section-head h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.sidebar-tabs {
+  display: flex;
+  gap: 8px;
+}
+
+.sidebar-tabs button,
+.sidebar-tabs button:hover:not(:disabled) {
+  padding: 2px 0;
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.sidebar-tabs button:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.sidebar-tabs button.active,
+.sidebar-tabs button.active:hover:not(:disabled) {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+
+.sidebar-section-head .menu > button {
+  padding: 0 8px;
+  font-size: 13px;
+}
+
+.sidebar-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 12px 12px;
+}
+
+/* Right panel */
+
+.detail-panel {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.detail-tabs {
+  flex: none;
+  display: flex;
+  gap: 4px;
+  height: 37px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.detail-tabs button,
+.detail-tabs button:hover:not(:disabled),
+.detail-tabs button.active,
+.detail-tabs button.active:hover:not(:disabled) {
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  padding: 0 8px;
+  color: var(--text-muted);
+}
+
+.detail-tabs button.active,
+.detail-tabs button.active:hover:not(:disabled) {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+
+.detail-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+}
+
+.detail-body .stats-panel {
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+
+/* Narrow window: the sidebar or the panel over the panes. */
+.overlay-backdrop {
+  position: fixed;
+  inset: 44px 0 0 0;
+  z-index: 50;
+  background: var(--overlay);
+}
+
+.overlay {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: min(340px, 90vw);
+  background: var(--surface);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+}
+
+.overlay--sidebar {
+  left: 0;
+  border-right: 1px solid var(--border);
+}
+
+.overlay--details {
+  right: 0;
+  border-left: 1px solid var(--border);
+}
+
+/* Bottom bar: player, status, tasks */
+
+.bottom-bar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  min-height: 48px;
+  padding: 6px 16px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+
+.player-bar {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.player-bar .playback-bar {
+  flex: 1 0 auto;
+}
+
+.status-line:empty {
+  display: none;
+}
+
+.player-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 240px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.status-line {
+  flex: 0 1 auto;
+  max-width: 40%;
+  min-width: 0;
+  margin: 0;
+  padding-left: 16px;
+  border-left: 1px solid var(--border);
+  font-size: 13px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A tab's own page: header on top, the rest scrolls. Narrow panes fold the transcript gutter. */
+.tab-page {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  container-type: inline-size;
+}
+
+.tab-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.tab-message {
+  padding: 24px;
   color: var(--text-muted);
 }
 
@@ -291,11 +673,6 @@ button.active:hover:not(:disabled) {
 .discord-status-key {
   color: var(--text-muted);
   min-width: 56px;
-}
-
-.discord-status-hint {
-  color: var(--text-muted);
-  margin-top: 4px;
 }
 
 /* Text-style button */

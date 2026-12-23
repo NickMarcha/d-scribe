@@ -1,5 +1,5 @@
-// Pure edit operations on a transcript. Segments, texts and the optional live texts
-// are parallel arrays, so every structural edit applies to all three.
+// Pure edit operations on a transcript. Segments and texts are parallel arrays, so every
+// structural edit applies to both.
 
 export interface Segment {
   start_ms: number;
@@ -11,7 +11,6 @@ export interface Segment {
 export interface TranscriptData {
   segments: Segment[];
   texts: string[];
-  liveTexts?: string[];
 }
 
 function textAt(arr: string[] | undefined, i: number): string {
@@ -44,7 +43,6 @@ export function deleteSegment(data: TranscriptData, i: number): TranscriptData {
   return {
     segments: drop(data.segments),
     texts: drop(padTexts(data.texts, data.segments.length)),
-    liveTexts: data.liveTexts && drop(padTexts(data.liveTexts, data.segments.length)),
   };
 }
 
@@ -64,7 +62,6 @@ export function mergeWithNext(data: TranscriptData, i: number): TranscriptData {
   return {
     segments,
     texts: mergeArr(data.texts),
-    liveTexts: data.liveTexts && mergeArr(data.liveTexts),
   };
 }
 
@@ -84,13 +81,7 @@ export function splitSegment(data: TranscriptData, i: number, at: number): Trans
   segments.splice(i, 1, first, second);
   const texts = padTexts(data.texts, data.segments.length);
   texts.splice(i, 1, text.slice(0, at).trim(), text.slice(at).trim());
-  let liveTexts = data.liveTexts;
-  if (liveTexts) {
-    // Live text has no matching caret position; keep it on the first half.
-    liveTexts = padTexts(liveTexts, data.segments.length);
-    liveTexts.splice(i + 1, 0, "");
-  }
-  return { segments, texts, liveTexts };
+  return { segments, texts };
 }
 
 export interface Block {
@@ -100,15 +91,15 @@ export interface Block {
   indices: number[];
 }
 
-/** Group consecutive segments by the same speaker into reading blocks. */
-export function groupBlocks(segments: Segment[]): Block[] {
+/** Group consecutive segments by the same speaker into reading blocks, named by `nameOf`. */
+export function groupBlocks(segments: Segment[], nameOf: (userId: string) => string = (id) => id): Block[] {
   const blocks: Block[] = [];
   segments.forEach((seg, i) => {
     const last = blocks[blocks.length - 1];
     if (last && last.userId === seg.user_id) {
       last.indices.push(i);
     } else {
-      blocks.push({ userId: seg.user_id, speaker: seg.speaker_name ?? seg.user_id, startMs: seg.start_ms, indices: [i] });
+      blocks.push({ userId: seg.user_id, speaker: nameOf(seg.user_id), startMs: seg.start_ms, indices: [i] });
     }
   });
   return blocks;

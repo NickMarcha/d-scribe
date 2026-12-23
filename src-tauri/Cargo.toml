@@ -1,6 +1,6 @@
 [package]
 name = "d-scribe"
-version = "0.1.22"
+version = "0.2.0"
 description = "Transcripts of Discord calls with who said what"
 license = "PolyForm-Noncommercial-1.0.0"
 authors = ["you"]
@@ -39,7 +39,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 futures-util = "0.3"
-reqwest = { version = "0.11", features = ["json", "multipart", "stream"] }
+reqwest = { version = "0.11", default-features = false, features = ["json", "multipart", "stream", "rustls-tls-native-roots"] }
 sha2 = "0.10"
 base64 = "0.22"
 rand = "0.8"
@@ -49,17 +49,23 @@ hound = "3"
 chrono = "0.4"
 whisper-rs = { version = "0.4", optional = true }
 vosk = { version = "0.3", optional = true }
-zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
+zip = { version = "2", default-features = false, features = ["deflate"] }
 sysinfo = { version = "0.38.4", default-features = false, features = ["system"] }
 wasapi = "0.22"
 
 [target.'cfg(not(windows))'.dependencies]
-cpal = "0.15"
+flate2 = "1"
+tar = { version = "0.4", default-features = false }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-autostart = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"
+tauri-plugin-window-state = "2"
 
+
+[dev-dependencies]
+# The fake Discord app in tools/, without audio playback.
+fake-discord = { path = "../tools/fake-discord", default-features = false }

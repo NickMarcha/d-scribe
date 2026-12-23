@@ -30,16 +30,28 @@
   margin-bottom: 16px;
 }
 
+/* Name on its own line, the numbers wrapping under it: fits the narrow side panel. */
 .stats-row {
   display: flex;
-  gap: 16px;
-  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  align-items: baseline;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
 
+.stats-row > span {
+  white-space: nowrap;
+}
+
 .stats-name {
+  flex: 1 0 100%;
+  font-size: 14px;
   font-weight: 600;
-  min-width: 80px;
+  color: var(--text);
 }
 
 .stats-chart {

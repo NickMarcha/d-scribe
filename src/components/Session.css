@@ -1,7 +1,3 @@
-.session {
-  width: 100%;
-}
-
 .session-idle,
 .session-recording,
 .session-transcript {
@@ -35,29 +31,27 @@
   border-color: var(--danger);
 }
 
-/* Title, actions and player for an open recording. Sticks under the app toolbar (48px). */
+/* Title and actions of an open recording, at the top of its tab. */
 .session-head {
-  position: sticky;
-  top: 48px;
-  z-index: 10;
+  flex: none;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin: -24px -24px 16px;
-  padding: 12px 24px;
+  padding: 10px 16px;
   background: var(--bg);
   border-bottom: 1px solid var(--border);
 }
 
 .session-head-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 8px 12px;
   min-width: 0;
 }
 
 .session-title {
-  flex: 1;
+  flex: 1 1 220px;
   min-width: 0;
   font-weight: 600;
   white-space: nowrap;
@@ -220,4 +214,94 @@
 
 .status:empty {
   display: none;
+}
+
+/* Why a control can't run, with the way to fix it; .notice is the same box for plain information. */
+.blocked,
+.notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--warning);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-size: 13px;
+}
+
+.notice {
+  border-left-color: var(--accent);
+}
+
+.blocked-error {
+  color: var(--danger);
+}
+
+.blocked-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+/* An on/off switch: a checkbox with role="switch" inside a label, drawn as a track and knob. */
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+}
+
+.switch input[role="switch"] {
+  appearance: none;
+  flex: none;
+  position: relative;
+  width: 30px;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  background: var(--surface-hover);
+  cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+
+.switch input[role="switch"]::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  transition: transform 0.15s, background-color 0.15s;
+}
+
+.switch input[role="switch"]:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.switch input[role="switch"]:checked::before {
+  background: var(--accent-fg);
+  transform: translateX(12px);
+}
+
+.switch input[role="switch"]:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.form-group label.switch {
+  display: flex;
+  width: fit-content;
+  font-size: 14px;
 }

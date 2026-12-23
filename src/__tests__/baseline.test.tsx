@@ -2,7 +2,7 @@
 // helpers are broken, not the behavior under test.
 
 import { describe, expect, it } from "vitest";
-import { baseSettings, defaultBackend, modelPath, PATH_A, PATH_B, recordingA, recordingB, type SessionState } from "./fakeBackend";
+import { baseSettings, defaultBackend, modelPath, PATH_A, PATH_B, recordingA, recordingB, textsFor } from "./fakeBackend";
 import {
   act,
   clickTranscribe,
@@ -26,9 +26,9 @@ describe("baseline", () => {
     const user = await renderApp();
     await openRecording(user, /Alpha server/);
     await clickTranscribe(user);
-    const call = await backend.nextCall<SessionState>("transcribe_session_command");
-    expect(call.args.modelPath).toBe(modelPath("medium.en"));
-    await act(async () => call.resolve({ ...call.args.state, transcript_texts: NEW_TEXTS }));
+    const call = await backend.nextCall("transcribe_recording");
+    expect(call.args).toMatchObject({ path: PATH_A, modelId: "medium.en", languageCode: "en" });
+    await act(async () => backend.completeTranscription(call, textsFor(recordingA().segments, NEW_TEXTS)));
 
     await waitFor(() => expect(backend.project(PATH_A)?.transcript_texts).toEqual(NEW_TEXTS));
     expect(screen.getByText("Hello from Alice.", { exact: false })).toBeInTheDocument();
@@ -94,7 +94,7 @@ describe("baseline", () => {
     expect(await screen.findByText(/Network unreachable while fetching large-v3/)).toBeVisible();
   });
 
-  it("settings saved before startup are used by Session", async () => {
+  it("settings saved before startup are used by the recording tabs", async () => {
     const backend = defaultBackend({
       settings: baseSettings({
         language_slots: [
@@ -108,8 +108,8 @@ describe("baseline", () => {
     expect(within(picker).getByRole("option", { name: "Norwegian" })).toBeInTheDocument();
     await openRecording(user, /Alpha server/);
     await clickTranscribe(user);
-    const call = await backend.nextCall("transcribe_session_command");
-    expect(call.args.modelPath).toBe(modelPath("small.en"));
+    const call = await backend.nextCall("transcribe_recording");
+    expect(call.args.modelId).toBe("small.en");
     await settle(100);
   });
 });

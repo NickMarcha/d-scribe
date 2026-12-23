@@ -19,7 +19,7 @@ It's a personal project, so expect rough edges.
 - Read, search, fix and re-transcribe the transcript. Click a line to hear it.
 - Talk time and words per minute per person, subtitle export (SRT, VTT), and summaries with an AI tool you already use.
 - Can record automatically when you join a call with someone, from the tray, and start with Windows.
-- Each call is a plain folder on your PC. Unsaved calls are cleaned up after a while; saved ones are kept.
+- Each call is a plain folder on your PC. The audio of unsaved calls is cleaned up after a while and the transcript stays; saved calls keep both.
 
 ## Using d-scribe
 
@@ -79,7 +79,7 @@ Settings has buttons to open these folders. Nothing is uploaded unless you set u
 
 ## Developing d-scribe
 
-d-scribe is a [Tauri 2](https://tauri.app) app: React and TypeScript for the window, Rust for recording, Discord and transcription. It only builds for Windows, because audio capture uses WASAPI.
+d-scribe is a [Tauri 2](https://tauri.app) app: React and TypeScript for the window, Rust for recording, Discord and transcription. The installer is for Windows. It also builds and runs on Linux with PipeWire, for now only from source.
 
 ### Run from source
 

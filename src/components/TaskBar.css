@@ -1,22 +1,13 @@
+/* In the bottom bar, right of the player, or under it when the window is narrow. */
 .task-bar {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 20;
+  flex: 1 1 380px;
+  max-width: 520px;
+  min-width: 0;
   display: grid;
-  grid-template-columns: fit-content(320px) 1fr auto;
+  grid-template-columns: fit-content(220px) minmax(60px, 1fr) auto;
   align-items: center;
-  gap: 6px 12px;
-  padding: 8px 16px;
+  gap: 4px 12px;
   font-size: 13px;
-  background: var(--surface);
-  border-top: 1px solid var(--border);
-}
-
-/* Keep the end of the page reachable above the bar. */
-.app:has(.task-bar) .tab-content {
-  padding-bottom: 72px;
 }
 
 /* Rows share the bar's grid so all tracks line up. */
@@ -55,6 +46,10 @@
   100% {
     transform: translateX(340%);
   }
+}
+
+.task-cancel {
+  margin-left: 8px;
 }
 
 .task-text {

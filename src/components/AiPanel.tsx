@@ -80,7 +80,7 @@ export function AiPanel({ data, outputs, running, error: runError, onRun, onDele
             </option>
           ))}
         </select>
-        <button onClick={run} disabled={running || !prompt || !hasText} title={hasText ? command : "Transcribe first"}>
+        <button className="primary" onClick={run} disabled={running || !prompt || !hasText} title={hasText ? command : "Transcribe first"}>
           {running ? "Running..." : "Run"}
         </button>
         <button className="ai-panel-copy" onClick={() => copy(transcriptAsText(data), "transcript")} disabled={!hasText}>

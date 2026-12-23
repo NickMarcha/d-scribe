@@ -13,7 +13,7 @@ export async function renderApp() {
   const user = userEvent.setup();
   render(<App />);
   // The recordings list (or its empty state) shows once the first backend calls are done.
-  await screen.findByRole("heading", { name: "Recordings" });
+  await screen.findByRole("button", { name: "People" });
   return user;
 }
 
@@ -26,21 +26,56 @@ export async function settle(ms = 1200) {
   }
 }
 
-export async function goToTab(user: User, tab: "Session" | "Settings") {
-  await user.click(screen.getByRole("button", { name: tab }));
+/**
+ * The settings window, rendered next to the app the first time Settings is opened (the backend
+ * would open a second window). Null while it isn't open.
+ */
+export function settingsWindow(): HTMLElement | null {
+  return document.querySelector<HTMLElement>(".settings-window");
 }
 
-/** From the recordings list, opens the recording whose row mentions `place` (e.g. "Alpha server"). */
+/** Opens the settings window with the Settings button, as the backend would. */
+export async function openSettingsWindow(user: User) {
+  await user.click(screen.getByRole("button", { name: "Settings" }));
+  if (!settingsWindow()) {
+    const { SettingsApp } = await import("../settings/SettingsApp");
+    render(<SettingsApp />);
+  }
+  await waitFor(() => expect(settingsWindow()).not.toBeNull());
+  return within(settingsWindow()!);
+}
+
+/**
+ * "Settings": opens the settings window (it stays open beside the app). "Recording": the tab of
+ * the recording in progress. "Recordings": back to the open recording (the first recording tab).
+ */
+export async function goToTab(user: User, tab: "Recordings" | "Recording" | "Settings") {
+  if (tab === "Settings") {
+    await openSettingsWindow(user);
+    return;
+  }
+  if (tab === "Recording") {
+    await user.click(screen.getByRole("tab", { name: "Recording" }));
+    return;
+  }
+  const recordingTab = screen.queryAllByRole("tab").find((t) => t.getAttribute("aria-label") !== "Recording");
+  if (recordingTab) await user.click(recordingTab);
+}
+
+/** Opens the recording whose row in the sidebar mentions `place` (e.g. "Alpha server") in a tab. */
 export async function openRecording(user: User, place: RegExp | string) {
   const name = typeof place === "string" ? new RegExp(place) : place;
-  await user.click(await screen.findByRole("button", { name }));
-  await screen.findByRole("button", { name: "Recordings" });
+  const list = screen.getByRole("complementary", { name: "Recordings" });
+  const rows = await within(list).findAllByRole("button", { name });
+  await user.click(rows.find((b) => !b.getAttribute("aria-label")?.startsWith("Options for"))!);
+  await screen.findByRole("button", { name: "Transcribe" });
 }
 
-/** From an open recording, goes back to the list. */
+/** Closes the active tab (Ctrl+W), like leaving the recording. */
 export async function backToList(user: User) {
-  await user.click(screen.getByRole("button", { name: "Recordings" }));
-  await screen.findByRole("heading", { name: "Recordings" });
+  const before = screen.queryAllByRole("tab").length;
+  await user.keyboard("{Control>}w{/Control}");
+  await waitFor(() => expect(screen.queryAllByRole("tab").length).toBeLessThan(before));
 }
 
 export async function clickTranscribe(user: User) {
@@ -53,21 +88,20 @@ export async function showTranscriptTab(user: User, tab: "Read" | "Edit" | "Stat
   await user.click(screen.getByRole("button", { name: tab }));
 }
 
-/**
- * Expands a Settings section if it isn't open. `probe` is text only visible when it is open.
- */
-export async function openSettingsSection(user: User, title: string, probe: string | RegExp) {
-  if (screen.queryByText(probe)) return;
-  await user.click(await screen.findByRole("button", { name: new RegExp(title) }));
-  await screen.findByText(probe);
+/** Shows a page of the settings window (opening it first). `probe` is text only on that page. */
+export async function openSettingsSection(user: User, page: string, probe: string | RegExp) {
+  const win = settingsWindow() ? within(settingsWindow()!) : await openSettingsWindow(user);
+  if (win.queryByText(probe)) return;
+  await user.click(win.getByRole("button", { name: page }));
+  await win.findByText(probe);
 }
 
 export async function openManageModels(user: User) {
-  await openSettingsSection(user, "Manage models", "Remote sources");
+  await openSettingsSection(user, "Models", "Remote sources");
 }
 
 export async function openSelectedModels(user: User) {
-  await openSettingsSection(user, "Selected models", /Pick a model for each language/);
+  await openSettingsSection(user, "Languages", /Pick a model for each language/);
 }
 
 /**
@@ -92,3 +126,13 @@ export async function clickIfPossible(user: User, button: HTMLElement | null | u
 }
 
 export { screen, waitFor, within, act };
+
+/**
+ * Replaces a field's text by typing. Focuses it directly: jsdom lays everything out at zero size,
+ * so a click can land focus on a container instead.
+ */
+export async function typeInto(user: User, field: HTMLElement, text: string) {
+  act(() => field.focus());
+  await user.keyboard("{Control>}a{/Control}{Backspace}");
+  if (text) await user.keyboard(text);
+}

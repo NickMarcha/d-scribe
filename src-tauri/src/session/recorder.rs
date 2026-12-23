@@ -3,11 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
-
-lazy_static::lazy_static! {
-    pub static ref SEGMENT_FLUSH_TX: Mutex<Option<tokio::sync::mpsc::UnboundedSender<SessionSegment>>> = Mutex::new(None);
-}
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 /// A single segment of speech from a speaker.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -16,6 +12,75 @@ pub struct SessionSegment {
     pub end_ms: u64,
     pub user_id: String,
     pub speaker_name: Option<String>,
+}
+
+/// Someone's mute and deafen state in Discord, from their voice state.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VoiceFlags {
+    #[serde(default)]
+    pub self_mute: bool,
+    #[serde(default)]
+    pub self_deaf: bool,
+    /// Muted or deafened by the server.
+    #[serde(default)]
+    pub mute: bool,
+    #[serde(default)]
+    pub deaf: bool,
+    /// Can't speak in a stage channel.
+    #[serde(default)]
+    pub suppress: bool,
+}
+
+impl VoiceFlags {
+    /// Their voice doesn't reach the call.
+    pub fn silenced(&self) -> bool {
+        self.self_mute || self.self_deaf || self.mute || self.deaf || self.suppress
+    }
+}
+
+/// What happened in the call, on the recording's clock.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CallEvent {
+    pub at_ms: u64,
+    pub user_id: String,
+    #[serde(flatten)]
+    pub kind: CallEventKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CallEventKind {
+    Join,
+    Leave,
+    /// Their mute and deafen state changed (or was already set when the recording started).
+    Voice(VoiceFlags),
+}
+
+/// The changes between two views of who is in the call.
+pub fn voice_changes(
+    before: &HashMap<String, VoiceFlags>,
+    after: &HashMap<String, VoiceFlags>,
+    at_ms: u64,
+) -> Vec<CallEvent> {
+    let mut events = Vec::new();
+    let event = |user_id: &str, kind| CallEvent { at_ms, user_id: user_id.to_string(), kind };
+    let mut ids: Vec<&String> = before.keys().chain(after.keys()).collect();
+    ids.sort();
+    ids.dedup();
+    for id in ids {
+        match (before.get(id), after.get(id)) {
+            (None, Some(flags)) => {
+                events.push(event(id, CallEventKind::Join));
+                if *flags != VoiceFlags::default() {
+                    events.push(event(id, CallEventKind::Voice(*flags)));
+                }
+            }
+            (Some(_), None) => events.push(event(id, CallEventKind::Leave)),
+            (Some(old), Some(new)) if old != new => events.push(event(id, CallEventKind::Voice(*new))),
+            _ => {}
+        }
+    }
+    events
 }
 
 /// Full session state for persistence.
@@ -33,20 +98,30 @@ pub struct SessionState {
     /// Discord channel type: 1=dm, 2=guild_voice, 3=group_dm
     #[serde(default)]
     pub channel_type: Option<u8>,
-    #[serde(default)]
-    pub live_mode_enabled: bool,
     pub self_user_id: Option<String>,
     #[serde(default)]
     pub user_labels: std::collections::HashMap<String, String>,
+    /// Everyone in the call, as Discord named them then.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub participants: HashMap<String, crate::people::Participant>,
+    /// Names given in this recording only, by user id.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub speaker_aliases: HashMap<String, String>,
     pub segments: Vec<SessionSegment>,
     pub transcript_texts: Vec<String>,
-    /// Original live transcription output, preserved when re-transcribing or manually editing.
-    #[serde(default)]
-    pub live_transcript_texts: Option<Vec<String>>,
     pub audio_paths: SessionAudioPaths,
     /// Results of AI prompts run on this transcript, oldest first.
     #[serde(default)]
     pub ai_outputs: Vec<AiOutput>,
+    /// The model that transcribed it while recording, until it's transcribed again in full.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_model: Option<String>,
+    /// Joins, leaves and mute changes, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<CallEvent>,
+    /// The audio was deleted after a while (unsaved recordings); the transcript stays.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub audio_removed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -70,16 +145,21 @@ struct PendingSegment {
 }
 
 struct ActiveSession {
-    start_time: SystemTime,
+    /// The recording's clock, shared with both audio files.
+    started: Instant,
+    created_at: SystemTime,
     segments: Vec<SessionSegment>,
     user_labels: HashMap<String, String>,
+    participants: HashMap<String, crate::people::Participant>,
+    /// Who is in the call now, with their mute state.
+    voice: HashMap<String, VoiceFlags>,
+    events: Vec<CallEvent>,
     self_user_id: Option<String>,
     guild_name: Option<String>,
     guild_id: Option<String>,
     channel_name: Option<String>,
     channel_id: Option<String>,
     channel_type: Option<u8>,
-    live_mode_enabled: bool,
     open_segments: HashMap<String, u64>, // user_id -> start_ms
     pending_cooldown: HashMap<String, PendingSegment>, // user_id -> pending (waiting to see if they speak again)
     segment_merge_buffer_ms: u64, // min silence (ms) before splitting; e.g. 1000 = merge if gap < 1s
@@ -90,27 +170,57 @@ lazy_static::lazy_static! {
     static ref ACTIVE_SESSION: Mutex<Option<ActiveSession>> = Mutex::new(None);
 }
 
-fn elapsed_ms_since(start: SystemTime) -> u64 {
-    SystemTime::now()
-        .duration_since(start)
-        .unwrap_or_default()
-        .as_millis() as u64
+fn elapsed_ms_since(start: Instant) -> u64 {
+    start.elapsed().as_millis() as u64
 }
 
-/// Set the channel for real-time segment flushes. Call before start_session when using live transcription.
-pub fn set_live_segment_tx(tx: tokio::sync::mpsc::UnboundedSender<SessionSegment>) {
-    *SEGMENT_FLUSH_TX.lock().unwrap() = Some(tx);
+/// Segments finished so far, in the order they finished (not sorted by start).
+pub fn finished_segments() -> Vec<SessionSegment> {
+    ACTIVE_SESSION.lock().unwrap().as_ref().map(|s| s.segments.clone()).unwrap_or_default()
 }
 
-/// Clear the live segment channel. Call when stopping recording.
-pub fn clear_live_segment_tx() {
-    *SEGMENT_FLUSH_TX.lock().unwrap() = None;
+/// Where the recording in progress is, for the shortcuts that put it on a rules list.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Place {
+    pub channel_id: Option<String>,
+    pub channel_name: Option<String>,
+    pub guild_id: Option<String>,
+    pub guild_name: Option<String>,
+    /// In a 1:1 call, the other person.
+    pub other_person: Option<String>,
+}
+
+pub fn place() -> Option<Place> {
+    let guard = ACTIVE_SESSION.lock().unwrap();
+    let s = guard.as_ref()?;
+    let other_person = (s.channel_type == Some(1))
+        .then(|| {
+            let mut others: Vec<&String> =
+                s.user_labels.keys().chain(s.participants.keys()).filter(|id| Some(*id) != s.self_user_id.as_ref()).collect();
+            others.sort();
+            others.first().map(|id| id.to_string())
+        })
+        .flatten();
+    Some(Place {
+        channel_id: s.channel_id.clone(),
+        channel_name: s.channel_name.clone(),
+        guild_id: s.guild_id.clone(),
+        guild_name: s.guild_name.clone(),
+        other_person,
+    })
+}
+
+/// Milliseconds since the recording started, or None when nothing is being recorded.
+pub fn elapsed_ms() -> Option<u64> {
+    ACTIVE_SESSION.lock().unwrap().as_ref().map(|s| elapsed_ms_since(s.started))
 }
 
 /// Start a new recording session.
 /// `segment_merge_buffer_ms`: min silence (ms) before splitting segments; e.g. 1000 = merge if gap < 1s.
-/// `session_id`: the recording's folder name.
+/// `session_id`: the recording's folder name. `started`: the clock the audio files follow.
 pub fn start_session(
+    started: Instant,
     guild_name: Option<String>,
     guild_id: Option<String>,
     channel_name: Option<String>,
@@ -118,21 +228,27 @@ pub fn start_session(
     channel_type: Option<u8>,
     self_user_id: Option<String>,
     user_labels: HashMap<String, String>,
+    participants: HashMap<String, crate::people::Participant>,
+    voice: HashMap<String, VoiceFlags>,
     segment_merge_buffer_ms: u64,
     session_id: String,
-    live_mode_enabled: bool,
 ) {
+    // Whoever is muted already gets an entry at the start; nobody "joins" at 0.
+    let events = voice_changes(&voice.keys().map(|id| (id.clone(), VoiceFlags::default())).collect(), &voice, 0);
     let session = ActiveSession {
-        start_time: SystemTime::now(),
+        started,
+        created_at: SystemTime::now(),
         segments: Vec::new(),
         user_labels,
+        participants,
+        voice,
+        events,
         self_user_id,
         guild_name,
         guild_id,
         channel_name,
         channel_id,
         channel_type,
-        live_mode_enabled,
         open_segments: HashMap::new(),
         pending_cooldown: HashMap::new(),
         segment_merge_buffer_ms: segment_merge_buffer_ms.max(1),
@@ -141,12 +257,49 @@ pub fn start_session(
     *ACTIVE_SESSION.lock().unwrap() = Some(session);
 }
 
+/// Adds people who joined the recording's channel since it started, or whose Discord names
+/// changed. Returns them, so `people.json` can learn about them too.
+pub fn merge_participants(
+    channel_id: &str,
+    participants: &HashMap<String, crate::people::Participant>,
+    labels: &HashMap<String, String>,
+) -> HashMap<String, crate::people::Participant> {
+    let mut guard = ACTIVE_SESSION.lock().unwrap();
+    let Some(session) = guard.as_mut() else { return HashMap::new() };
+    if session.channel_id.as_deref() != Some(channel_id) {
+        return HashMap::new();
+    }
+    for (id, label) in labels {
+        session.user_labels.entry(id.clone()).or_insert_with(|| label.clone());
+    }
+    let mut changed = HashMap::new();
+    for (id, p) in participants {
+        if session.participants.get(id) != Some(p) {
+            session.participants.insert(id.clone(), p.clone());
+            changed.insert(id.clone(), p.clone());
+        }
+    }
+    changed
+}
+
+/// Records who joined, left, muted or unmuted since the last look at the recording's channel.
+pub fn observe_voice(channel_id: &str, voice: &HashMap<String, VoiceFlags>) {
+    let mut guard = ACTIVE_SESSION.lock().unwrap();
+    let Some(session) = guard.as_mut() else { return };
+    if session.channel_id.as_deref() != Some(channel_id) || session.voice == *voice {
+        return;
+    }
+    let changes = voice_changes(&session.voice, voice, elapsed_ms_since(session.started));
+    session.events.extend(changes);
+    session.voice = voice.clone();
+}
+
 /// Flush any pending segments that have exceeded the merge buffer.
 /// Call periodically during live recording so solo speakers get segments flushed.
 pub fn flush_pending_if_elapsed() {
     let mut guard = ACTIVE_SESSION.lock().unwrap();
     if let Some(ref mut session) = *guard {
-        let elapsed = elapsed_ms_since(session.start_time);
+        let elapsed = elapsed_ms_since(session.started);
         let buffer = session.segment_merge_buffer_ms;
         let to_flush: Vec<String> = session
             .pending_cooldown
@@ -161,7 +314,6 @@ pub fn flush_pending_if_elapsed() {
 }
 
 /// Flush a pending segment to the segments list.
-/// Sends to SEGMENT_FLUSH_TX if set (for real-time transcription).
 fn flush_pending(session: &mut ActiveSession, user_id: &str) {
     if let Some(pending) = session.pending_cooldown.remove(user_id) {
         let speaker_name = session.user_labels.get(user_id).cloned();
@@ -171,12 +323,7 @@ fn flush_pending(session: &mut ActiveSession, user_id: &str) {
             user_id: pending.user_id,
             speaker_name,
         };
-        session.segments.push(seg.clone());
-        if let Ok(guard) = SEGMENT_FLUSH_TX.lock() {
-            if let Some(tx) = guard.as_ref() {
-                let _ = tx.send(seg);
-            }
-        }
+        session.segments.push(seg);
     }
 }
 
@@ -185,7 +332,7 @@ fn flush_pending(session: &mut ActiveSession, user_id: &str) {
 pub fn record_speaking_event(is_start: bool, user_id: String) {
     let mut guard = ACTIVE_SESSION.lock().unwrap();
     if let Some(ref mut session) = *guard {
-        let elapsed = elapsed_ms_since(session.start_time);
+        let elapsed = elapsed_ms_since(session.started);
         let buffer = session.segment_merge_buffer_ms;
 
         if is_start {
@@ -242,6 +389,18 @@ pub fn record_speaking_event(is_start: bool, user_id: String) {
     }
 }
 
+/// Ends every turn still open: the connection to Discord is gone, so its "stopped speaking" will
+/// never come, and the turn would run to the end of the recording.
+pub fn end_open_turns() {
+    let open: Vec<String> = match ACTIVE_SESSION.lock().unwrap().as_ref() {
+        Some(session) => session.open_segments.keys().cloned().collect(),
+        None => return,
+    };
+    for user_id in open {
+        record_speaking_event(false, user_id);
+    }
+}
+
 /// Stop the session and return the state for persistence.
 pub fn stop_session(audio_paths: SessionAudioPaths) -> Option<SessionState> {
     let mut guard = ACTIVE_SESSION.lock().unwrap();
@@ -251,7 +410,7 @@ pub fn stop_session(audio_paths: SessionAudioPaths) -> Option<SessionState> {
             flush_pending(&mut session, &user_id);
         }
         for (user_id, start_ms) in session.open_segments.drain() {
-            let elapsed = elapsed_ms_since(session.start_time);
+            let elapsed = elapsed_ms_since(session.started);
             let speaker_name = session.user_labels.get(&user_id).cloned();
             session.segments.push(SessionSegment {
                 start_ms,
@@ -262,7 +421,7 @@ pub fn stop_session(audio_paths: SessionAudioPaths) -> Option<SessionState> {
         }
 
         let created_at = session
-            .start_time
+            .created_at
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
@@ -274,17 +433,76 @@ pub fn stop_session(audio_paths: SessionAudioPaths) -> Option<SessionState> {
             channel_name: session.channel_name,
             channel_id: session.channel_id,
             channel_type: session.channel_type,
-            live_mode_enabled: session.live_mode_enabled,
             self_user_id: session.self_user_id,
             user_labels: session.user_labels,
+            participants: session.participants,
+            speaker_aliases: HashMap::new(),
             segments: session.segments,
             transcript_texts: vec![], // Filled by transcription or manual edit
-            live_transcript_texts: None, // Filled by lib when stopping live recording
             title: None,
             audio_paths,
             ai_outputs: Vec::new(),
+            live_model: None,
+            events: session.events,
+            audio_removed: false,
         })
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn muted() -> VoiceFlags {
+        VoiceFlags { self_mute: true, ..VoiceFlags::default() }
+    }
+
+    #[test]
+    fn changes_in_the_call_become_events() {
+        let before: HashMap<String, VoiceFlags> =
+            [("1".to_string(), VoiceFlags::default()), ("2".to_string(), VoiceFlags::default())].into();
+        let after: HashMap<String, VoiceFlags> = [("1".to_string(), muted()), ("3".to_string(), muted())].into();
+        let events = voice_changes(&before, &after, 500);
+        let kinds: Vec<(&str, &CallEventKind)> = events.iter().map(|e| (e.user_id.as_str(), &e.kind)).collect();
+        assert_eq!(
+            kinds,
+            [
+                ("1", &CallEventKind::Voice(muted())),
+                ("2", &CallEventKind::Leave),
+                ("3", &CallEventKind::Join),
+                ("3", &CallEventKind::Voice(muted())),
+            ]
+        );
+        assert!(events.iter().all(|e| e.at_ms == 500));
+        assert!(voice_changes(&after, &after, 900).is_empty());
+    }
+
+    // The only test that uses the global session.
+    #[test]
+    fn a_dropped_connection_ends_open_turns() {
+        end_open_turns();
+        let started = Instant::now() - std::time::Duration::from_secs(10);
+        let none = HashMap::new;
+        start_session(started, None, None, None, None, None, None, HashMap::new(), none(), HashMap::new(), 1000, "test".into());
+        record_speaking_event(true, "201".into());
+        end_open_turns();
+        // The recording goes on for a while without Discord.
+        ACTIVE_SESSION.lock().unwrap().as_mut().unwrap().started -= std::time::Duration::from_secs(60);
+        let state = stop_session(SessionAudioPaths::default()).unwrap();
+        assert_eq!(state.segments.len(), 1);
+        assert!(state.segments[0].end_ms < 15_000, "ended when the connection dropped: {}", state.segments[0].end_ms);
+    }
+
+    #[test]
+    fn events_are_stored_flat() {
+        let join = CallEvent { at_ms: 724000, user_id: "202".into(), kind: CallEventKind::Join };
+        assert_eq!(serde_json::to_value(&join).unwrap(), serde_json::json!({ "at_ms": 724000, "user_id": "202", "kind": "join" }));
+        let voice = CallEvent { at_ms: 10, user_id: "201".into(), kind: CallEventKind::Voice(muted()) };
+        let json = serde_json::to_value(&voice).unwrap();
+        assert_eq!(json["kind"], "voice");
+        assert_eq!(json["self_mute"], true);
+        assert_eq!(serde_json::from_value::<CallEvent>(json).unwrap(), voice);
     }
 }

@@ -1,4 +1,4 @@
-import { load } from "@tauri-apps/plugin-store";
+import { getSetting } from "../settingsStore";
 import { formatMs, type TranscriptData } from "./transcriptOps";
 
 export interface AiPrompt {
@@ -38,17 +38,9 @@ export const DEFAULT_AI_PROMPTS: AiPrompt[] = [
 ];
 
 export async function loadAiConfig(): Promise<{ command: string; prompts: AiPrompt[] }> {
-  const store = await load("settings.json", { defaults: {}, autoSave: true });
-  const command = (await store.get<string>("ai_command")) ?? DEFAULT_AI_COMMAND;
-  const prompts = (await store.get<AiPrompt[]>("ai_prompts")) ?? DEFAULT_AI_PROMPTS;
+  const command = (await getSetting<string>("ai_command")) ?? DEFAULT_AI_COMMAND;
+  const prompts = (await getSetting<AiPrompt[]>("ai_prompts")) ?? DEFAULT_AI_PROMPTS;
   return { command, prompts };
-}
-
-export async function saveAiConfig(command: string, prompts: AiPrompt[]) {
-  const store = await load("settings.json", { defaults: {}, autoSave: true });
-  await store.set("ai_command", command);
-  await store.set("ai_prompts", prompts);
-  await store.save();
 }
 
 /** One line per segment: `[m:ss] Speaker: text`. Segments without text are skipped. */

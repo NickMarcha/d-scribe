@@ -1,21 +1,36 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { runTask, bytesProgress } from "./tasks";
+import { emit as emitEvent, emitTo, listen } from "@tauri-apps/api/event";
+import { runTask, bytesProgress, currentTasks, mirrorTasks, subscribe as subscribeTasks, type Task } from "./tasks";
+import { isMainWindow } from "./windowLabel";
 
 /**
  * What's installed (Whisper models, engines) and the downloads that change it. Kept outside
  * React like tasks.ts: a download outlives the screen that started it, so the lists refresh
  * here when it ends, and its error is kept until the next try.
+ *
+ * Downloads always run in the main window, which stays open (hidden) while d-scribe runs. The
+ * settings window asks it to start one (`run-download`) and shows the main window's tasks and
+ * errors (`jobs-state`). When a download ends, `installed-changed` tells both windows to read
+ * the lists again.
  */
 
-export type EngineKind = "cuda" | "vulkan" | "cpu";
+export type EngineKind = "system" | "cuda" | "vulkan" | "cpu";
 
 export interface EngineStatus {
+  /** A whisper-server installed on the system (on PATH), used before the downloaded ones. */
+  system: boolean;
+  /** Whether an installed whisper-server is looked for at all (not on Windows). */
+  systemSupported: boolean;
+  /** Where the installed whisper-server is. */
+  systemDir: string | null;
   cpu: boolean;
   cuda: boolean;
   vulkan: boolean;
   nvidia: boolean;
   vulkanDriver: boolean;
+  /** Engines this system can download, fastest first. */
+  available: EngineKind[];
   /** The engine transcription will use, or null if the chosen one isn't installed. */
   active: EngineKind | null;
 }
@@ -69,6 +84,10 @@ export function useDownloadErrors(): Record<string, string> {
 }
 
 export function clearDownloadError(id: string) {
+  if (!isMainWindow()) {
+    emitTo("main", "clear-download-error", id).catch(() => {});
+    return;
+  }
   if (!(id in errors)) return;
   const { [id]: _, ...rest } = errors;
   errors = rest;
@@ -88,14 +107,90 @@ function download<T>(id: string, start: () => Promise<T>, refresh: () => Promise
     })
     .finally(() => {
       running.delete(id);
+      emitEvent("installed-changed", { what: id.startsWith("model:") ? "models" : "engines" }).catch(() => {});
       return refresh().catch((e) => console.error("Could not refresh after download:", e));
     });
   running.set(id, job);
   return job;
 }
 
+type DownloadRequest = { kind: "model"; name: string } | { kind: "engine"; engine: EngineKind; label: string };
+type JobsState = { tasks: Task[]; errors: Record<string, string> };
+
+/** Download requests from the settings window, waiting for `download-finished`. */
+const requested = new Map<string, { resolve: (v: any) => void; reject: (e: unknown) => void }>();
+
+function requestId(r: DownloadRequest) {
+  return r.kind === "model" ? `model:${r.name}` : `engine:${r.engine}`;
+}
+
+/** From the settings window: asks the main window to run the download and waits for it. */
+function requestDownload<T>(r: DownloadRequest): Promise<T> {
+  const id = requestId(r);
+  return new Promise<T>((resolve, reject) => {
+    requested.set(id, { resolve, reject });
+    emitTo("main", "run-download", r).catch(reject);
+  });
+}
+
+/** Main window: runs downloads asked for by the settings window and sends tasks and errors to it. */
+export function hostJobs() {
+  const send = () => emitEvent("jobs-state", { tasks: currentTasks(), errors } satisfies JobsState).catch(() => {});
+  const offTasks = subscribeTasks(send);
+  subscribers.add(send);
+  const offs = [
+    listen<DownloadRequest>("run-download", ({ payload: r }) => {
+      const job: Promise<unknown> = r.kind === "model" ? downloadModel(r.name) : downloadEngine(r.engine, r.label);
+      job.then(
+        (value) => emitEvent("download-finished", { id: requestId(r), value }),
+        (e) => emitEvent("download-finished", { id: requestId(r), error: String(e) }),
+      );
+    }),
+    listen("jobs-state-request", send),
+    listen<string>("clear-download-error", ({ payload }) => clearDownloadError(payload)),
+  ];
+  return () => {
+    offTasks();
+    subscribers.delete(send);
+    offs.forEach((p) => p.then((off) => off()));
+  };
+}
+
+/** Settings window: shows the main window's tasks and errors, and hears when downloads end. */
+export function mirrorJobs() {
+  // Where both screens share one page (tests), the main window's lists are already these.
+  if (isMainWindow()) return () => {};
+  const offs = [
+    listen<JobsState>("jobs-state", ({ payload }) => {
+      errors = payload.errors;
+      mirrorTasks(payload.tasks);
+      emit();
+    }),
+    listen<{ id: string; value?: unknown; error?: string }>("download-finished", ({ payload }) => {
+      const waiting = requested.get(payload.id);
+      requested.delete(payload.id);
+      if (payload.error !== undefined) waiting?.reject(payload.error);
+      else waiting?.resolve(payload.value);
+    }),
+  ];
+  emitTo("main", "jobs-state-request").catch(() => {});
+  return () => offs.forEach((p) => p.then((off) => off()));
+}
+
+/** Both windows: read the lists again when a download ends or the engine choice changes. */
+export function listenForInstalledChanges() {
+  const off = listen<{ what: "models" | "engines" }>("installed-changed", ({ payload }) => {
+    const refresh = payload.what === "models" ? refreshInstalledModels : refreshEngineStatus;
+    refresh().catch((e) => console.error("Could not refresh:", e));
+  });
+  return () => {
+    off.then((f) => f());
+  };
+}
+
 /** Downloads a Whisper model. Resolves with its path. */
 export function downloadModel(name: string): Promise<string> {
+  if (!isMainWindow()) return requestDownload({ kind: "model", name });
   const id = `model:${name}`;
   return download(
     id,
@@ -108,6 +203,7 @@ export function downloadModel(name: string): Promise<string> {
 }
 
 export function downloadEngine(kind: EngineKind, label: string): Promise<void> {
+  if (!isMainWindow()) return requestDownload({ kind: "engine", engine: kind, label });
   const id = `engine:${kind}`;
   return download(
     id,

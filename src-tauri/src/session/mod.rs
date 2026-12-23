@@ -3,7 +3,7 @@
 mod recorder;
 
 pub use recorder::{
-    clear_live_segment_tx, flush_pending_if_elapsed, record_speaking_event, set_live_segment_tx,
+    elapsed_ms, end_open_turns, finished_segments, place, flush_pending_if_elapsed, merge_participants, observe_voice, record_speaking_event,
     start_session, stop_session,
 };
-pub use recorder::{SessionAudioPaths, SessionSegment, SessionState};
+pub use recorder::{Place, SessionAudioPaths, SessionSegment, SessionState, VoiceFlags};

@@ -10,8 +10,8 @@ import {
   recordingB,
   recordingC,
   recordingPath,
+  textsFor,
   type PendingCall,
-  type SessionState,
 } from "./fakeBackend";
 import {
   act,
@@ -28,29 +28,27 @@ import {
 
 const NEW_TEXTS = ["Hello from Alice.", "Bob replies here.", "Alice again later."];
 
-type TranscribeCall = PendingCall<SessionState> & { args: { state: SessionState; onlyIndices: number[] | null } };
+type Key = { start_ms: number; end_ms: number };
+type TranscribeCall = PendingCall<unknown> & { args: { path: string; segment?: Key } };
+let backend: ReturnType<typeof defaultBackend>;
 
-/** What the backend returns for a transcription: the state it was given, with new texts. */
+/** The backend finishes a transcription of A: texts for A's segments, by time. */
 async function finishTranscription(call: TranscribeCall, texts: string[]) {
-  await act(async () => {
-    call.resolve({ ...call.args.state, transcript_texts: texts });
-  });
+  await act(async () => backend.completeTranscription(call, textsFor(recordingA().segments, texts)));
 }
 
-/** What the backend returns for a single-segment re-transcription. */
+/** The backend finishes re-transcribing the one segment it was asked for. */
 async function finishSegment(call: TranscribeCall, text: string) {
-  const texts = [...call.args.state.transcript_texts];
-  for (const i of call.args.onlyIndices ?? []) texts[i] = text;
-  await finishTranscription(call, texts);
+  await act(async () => backend.completeTranscription(call, [{ ...call.args.segment!, text }]));
 }
 
 async function startTranscribingA() {
-  const backend = defaultBackend();
+  backend = defaultBackend();
   const user = await renderApp();
   await openRecording(user, /Alpha server/);
   await clickTranscribe(user);
-  const call = (await backend.nextCall("transcribe_session_command")) as TranscribeCall;
-  expect(call.args.state.session_id).toBe(recordingA().session_id);
+  const call = (await backend.nextCall("transcribe_recording")) as TranscribeCall;
+  expect(call.args.path).toBe(PATH_A);
   return { backend, user, call };
 }
 
@@ -70,6 +68,21 @@ describe("transcription", () => {
     // A got the texts.
     await waitFor(() => expect(backend.project(PATH_A)?.transcript_texts).toEqual(NEW_TEXTS));
     expect(backend.project(PATH_A)?.segments).toEqual(recordingA().segments);
+  });
+
+  it("a recording transcribed while recording suggests a full transcription, until it has one", async () => {
+    backend = defaultBackend({ projects: { [PATH_A]: recordingA({ live_model: "base.en" }) } });
+    const user = await renderApp();
+    await openRecording(user, /Alpha server/);
+    expect(screen.getByText(/Transcribed while recording with base.en/)).toHaveTextContent("medium.en");
+
+    await user.click(screen.getByRole("button", { name: "Transcribe again" }));
+    const call = (await backend.nextCall("transcribe_recording")) as TranscribeCall;
+    await finishTranscription(call, NEW_TEXTS);
+    await settle();
+
+    await waitFor(() => expect(backend.project(PATH_A)?.live_model ?? null).toBeNull());
+    expect(screen.queryByText(/Transcribed while recording/)).toBeNull();
   });
 
   it("transcription result isn't lost when you leave the recording", async () => {
@@ -129,19 +142,21 @@ describe("transcription", () => {
     await clickIfPossible(user, retranscribe);
     await settle(300);
 
-    expect(backend.callsTo("transcribe_session_command")).toHaveLength(1);
+    expect(backend.callsTo("transcribe_recording")).toHaveLength(1);
+    expect(backend.callsTo("transcribe_segment")).toHaveLength(0);
   });
 });
 
 describe("re-transcribing one segment", () => {
   async function startSegment(index: number) {
-    const backend = defaultBackend();
+    backend = defaultBackend();
     const user = await renderApp();
     await openRecording(user, /Alpha server/);
     await showTranscriptTab(user, "Edit");
     await user.click(screen.getAllByRole("button", { name: "Re-transcribe" })[index]);
-    const call = (await backend.nextCall("transcribe_session_command")) as TranscribeCall;
-    expect(call.args.onlyIndices).toEqual([index]);
+    const call = (await backend.nextCall("transcribe_segment")) as TranscribeCall;
+    const { start_ms, end_ms } = recordingA().segments[index];
+    expect(call.args.segment).toEqual({ start_ms, end_ms });
     return { backend, user, call };
   }
 
@@ -181,7 +196,7 @@ describe("AI prompts", () => {
   const TRANSCRIBED_A = recordingA({ transcript_texts: NEW_TEXTS });
 
   async function runPromptOnA() {
-    const backend = defaultBackend({
+    backend = defaultBackend({
       projects: { [PATH_A]: TRANSCRIBED_A, [PATH_B]: recordingB() },
     });
     const user = await renderApp();

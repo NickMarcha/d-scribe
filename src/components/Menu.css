@@ -24,6 +24,11 @@
   left: 0;
 }
 
+.menu-panel--up {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+
 /* Plain rows for actions. */
 .menu-panel > button {
   justify-content: flex-start;
@@ -60,4 +65,10 @@
   gap: 12px;
   padding: 6px 8px;
   font-size: 13px;
+}
+
+/* A menu opened with a right-click, at the pointer. */
+.context-menu {
+  position: fixed;
+  z-index: 1000;
 }

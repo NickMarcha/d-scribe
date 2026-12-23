@@ -1,14 +1,18 @@
 name: engine
 
-# Builds the Vulkan engine for the whisper.cpp build pinned in engine.rs (RELEASE), since
-# whisper.cpp doesn't publish one for Windows, and smoke-tests every engine the app downloads.
+# Builds the Vulkan engines (Windows and Linux) for the whisper.cpp build pinned in engine.rs
+# (RELEASE), since whisper.cpp doesn't publish any, and smoke-tests every engine the app
+# downloads.
 #
-# The Vulkan zip goes to the `engine-<RELEASE>` pre-release in this repo (pre-release, so the
-# app updater, the site and #updates ignore it). It's built once per RELEASE: if the zip is
-# already there, the build is skipped. Delete the release to rebuild.
+# They go to the `engine-<RELEASE>` pre-release in this repo (pre-release, so the app updater,
+# the site and #updates ignore it). Each is built once per RELEASE: if it's already there, the
+# build is skipped. Delete the release to rebuild.
 #
-# After a RELEASE bump: push, let this run, copy the SHA256 values it prints into
-# asset_sha256 in engine.rs, push again. The smoke test fails until they match.
+# RELEASE bumps normally come from whisper-update-check, which pushes an engine/<build> branch
+# and starts this with `version` set. On any branch other than release, this writes the
+# SHA256 values into `asset` in engine.rs and commits them. With `version` set and the smoke test
+# passing, it opens a PR to release and an issue that the PR closes. On release, a hash that
+# doesn't match fails the smoke test.
 on:
   push:
     paths:
@@ -16,9 +20,14 @@ on:
       - .github/workflows/engine.yml
       - .github/scripts/engine_check.py
   workflow_dispatch:
+    inputs:
+      version:
+        description: whisper.cpp release (v1.x.y) the pinned build matches; opens the PR
+        required: false
 
 env:
   VULKAN_SDK_VERSION: 1.4.357.0
+  RELEASE_NOTES: Engines d-scribe downloads that whisper.cpp doesn't publish itself. Built by .github/workflows/engine.yml. Not an app release.
 
 jobs:
   vulkan:
@@ -102,27 +111,166 @@ jobs:
           RELEASE: ${{ steps.check.outputs.release }}
         run: |
           tag="engine-$RELEASE"
-          if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" --prerelease --latest=false --target "$GITHUB_SHA" \
-              --title "Transcription engines for whisper.cpp $RELEASE" \
-              --notes "Engines d-scribe downloads that whisper.cpp doesn't publish itself. Built by .github/workflows/engine.yml from whisper.cpp $RELEASE with Vulkan SDK $VULKAN_SDK_VERSION. Not an app release."
-          fi
+          # The Linux job may be creating it at the same moment.
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --prerelease --latest=false --target "$GITHUB_SHA" \
+            --title "Transcription engines for whisper.cpp $RELEASE" --notes "$RELEASE_NOTES" || gh release view "$tag" >/dev/null
           gh release upload "$tag" whisper-bin-win-vulkan-x64.zip
           echo "Vulkan zip SHA256: $(sha256sum whisper-bin-win-vulkan-x64.zip | cut -d' ' -f1)"
           echo "Size: $(stat -c %s whisper-bin-win-vulkan-x64.zip) bytes"
 
+  # Built on the oldest Ubuntu GitHub has, so it runs on systems with glibc 2.34 or newer (2.35
+  # here, but nothing it uses is newer; checked below).
+  vulkan-linux:
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    env:
+      ASSET: whisper-bin-linux-vulkan-x64.tar.gz
+    steps:
+      - uses: actions/checkout@v5
+
+      - id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          release=$(sed -n 's/^const RELEASE: &str = "\(.*\)";/\1/p' src-tauri/src/transcription/engine.rs)
+          [ -n "$release" ] || { echo "::error::RELEASE not found in engine.rs"; exit 1; }
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          if gh release view "engine-$release" --json assets -q '.assets[].name' 2>/dev/null | grep -qx "$ASSET"; then
+            echo "::notice::engine-$release already has $ASSET; not rebuilding."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Vulkan SDK
+        if: steps.check.outputs.build == 'true'
+        run: |
+          mkdir "$RUNNER_TEMP/vulkan"
+          curl -sfL "https://sdk.lunarg.com/sdk/download/$VULKAN_SDK_VERSION/linux/vulkansdk-linux-x86_64-$VULKAN_SDK_VERSION.tar.xz" \
+            | tar xJ -C "$RUNNER_TEMP/vulkan" --strip-components=1
+          echo "VULKAN_SDK=$RUNNER_TEMP/vulkan/x86_64" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/vulkan/x86_64/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/checkout@v5
+        if: steps.check.outputs.build == 'true'
+        with:
+          repository: ggml-org/whisper.cpp
+          ref: ${{ steps.check.outputs.release }}
+          path: whisper.cpp
+
+      # The libraries are found next to the program (RPATH $ORIGIN).
+      - name: Build
+        if: steps.check.outputs.build == 'true'
+        run: |
+          cmake -S whisper.cpp -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$VULKAN_SDK" \
+            -DVulkan_LIBRARY="$VULKAN_SDK/lib/VulkanLoader/lib/libvulkan.so" \
+            -DCMAKE_INSTALL_RPATH='$ORIGIN' \
+            -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \
+            -DBUILD_SHARED_LIBS=ON \
+            -DGGML_NATIVE=OFF \
+            -DGGML_BACKEND_DL=ON \
+            -DGGML_CPU_ALL_VARIANTS=ON \
+            -DGGML_VULKAN=ON \
+            -DWHISPER_BUILD_TESTS=OFF \
+            -DWHISPER_SDL2=OFF
+          cmake --build build -j 4
+
+      - name: Pack
+        if: steps.check.outputs.build == 'true'
+        run: |
+          mkdir engine
+          cp -a build/bin/whisper-server build/bin/whisper-cli build/bin/*.so* engine/
+          strip --strip-unneeded engine/whisper-server engine/whisper-cli $(find engine -name '*.so*' -type f)
+          newest=$(find engine -type f -exec objdump -T {} + | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)
+          echo "Needs $newest"
+          [ "$(printf '%s\n' "$newest" GLIBC_2.34 | sort -V | tail -1)" = GLIBC_2.34 ] || { echo "::error::Needs $newest; engine.rs says 2.34"; exit 1; }
+          tar czf "$ASSET" engine
+          ls -l engine "$ASSET"
+
+      - name: Smoke test before upload (CPU fallback, the runner has no GPU)
+        if: steps.check.outputs.build == 'true'
+        run: python3 -I .github/scripts/engine_check.py --zip "$ASSET" --work engine-check
+
+      - name: Upload
+        if: steps.check.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE: ${{ steps.check.outputs.release }}
+        run: |
+          tag="engine-$RELEASE"
+          # The Windows job may be creating it at the same moment.
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --prerelease --latest=false --target "$GITHUB_SHA" \
+            --title "Transcription engines for whisper.cpp $RELEASE" --notes "$RELEASE_NOTES" || gh release view "$tag" >/dev/null
+          gh release upload "$tag" "$ASSET"
+
+  # Off release: write the SHA256 of each download into engine.rs and commit it.
+  hashes:
+    needs: [vulkan, vulkan-linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v5
+      - if: github.ref_name != 'release'
+        run: python -I .github/scripts/engine_check.py --update-hashes --work engine-check
+      - id: commit
+        run: |
+          if [ "$GITHUB_REF_NAME" != release ] && ! git diff --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+            git commit -am "Engine hashes for ${GITHUB_REF_NAME#engine/}"
+            git push
+          fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
   # Downloads each engine the way the app does and checks it against engine.rs.
   smoke-test:
-    needs: vulkan
-    runs-on: windows-2025
+    needs: hashes
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - kind: cpu
-          - kind: vulkan
-          - kind: cuda
-            args: --hash-only
+          - { os: windows-2025, kind: cpu }
+          - { os: windows-2025, kind: vulkan }
+          - { os: windows-2025, kind: cuda, args: --hash-only }
+          - { os: ubuntu-22.04, kind: cpu }
+          - { os: ubuntu-22.04, kind: vulkan }
     steps:
       - uses: actions/checkout@v5
-      - run: python -I .github/scripts/engine_check.py --kind ${{ matrix.kind }} --work engine-check ${{ matrix.args }}
+        with:
+          ref: ${{ needs.hashes.outputs.sha }}
+      - run: ${{ startsWith(matrix.os, 'ubuntu') && 'python3' || 'python' }} -I .github/scripts/engine_check.py --kind ${{ matrix.kind }} --work engine-check ${{ matrix.args }}
+
+  # A bump branch that passed: open a PR to release, plus an issue the PR closes. Merging
+  # doesn't publish anything; the new engine ships with the next version bump.
+  pull-request:
+    needs: smoke-test
+    if: inputs.version != '' && github.ref_name != 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          [ -z "$(gh pr list --head "$BRANCH" --state open --json number -q '.[0].number')" ] || exit 0
+          build=${BRANCH#engine/}
+          issue=$(gh issue create --title "Transcription engine update to whisper.cpp $VERSION is ready" --body "whisper.cpp [$VERSION](https://github.com/ggml-org/whisper.cpp/releases/tag/$VERSION) has Windows builds (\`$build\`). The bump is built, smoke-tested and waiting in a PR. Merge it to ship it with the next app release.")
+          gh pr create --base release --head "$BRANCH" \
+            --title "Transcription engine updated to whisper.cpp $VERSION" \
+            --body "Moves \`RELEASE\` to \`$build\`, the Windows build of whisper.cpp [$VERSION](https://github.com/ggml-org/whisper.cpp/releases/tag/$VERSION). The Vulkan engines are built and every engine passed the smoke test (Vulkan only on its CPU fallback).
+
+          Before merging, ask a tester with AMD or Intel graphics to try the Vulkan engine. Merging doesn't publish a release; this ships with the next version bump.
+
+          Closes #${issue##*/}"

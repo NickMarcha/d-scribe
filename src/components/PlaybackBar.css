@@ -10,6 +10,7 @@
 
 .playback-seek {
   flex: 1;
+  width: 80px;
   min-width: 80px;
   accent-color: var(--accent);
 }
@@ -19,4 +20,27 @@
   font-family: var(--font-mono);
   font-size: 13px;
   white-space: nowrap;
+}
+
+.playback-skip {
+  padding-left: 6px;
+  padding-right: 6px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.playback-rate {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.playback-volume {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.playback-volume input[type="range"] {
+  width: 72px;
+  accent-color: var(--accent);
 }
