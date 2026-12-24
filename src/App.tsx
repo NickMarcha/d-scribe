@@ -9,7 +9,7 @@ import { PlayerBar } from "./components/PlayerBar";
 import { TaskBar } from "./components/TaskBar";
 import { DeleteDialog } from "./components/DeleteDialog";
 import { ContextMenuHost } from "./components/ContextMenu";
-import { useUpdater } from "./components/UpdateNotice";
+import { hostUpdates } from "./updater";
 import { Panes } from "./workspace/Panes";
 import { useShortcuts } from "./workspace/shortcuts";
 import {
@@ -39,7 +39,6 @@ import "./App.css";
  * for the active tab on the right; the player, the status line and running tasks at the bottom.
  */
 function App() {
-  const updater = useUpdater();
   const ws = useWorkspace();
   const [ready, setReady] = useState(false);
 
@@ -83,7 +82,7 @@ function App() {
 
   return (
     <div className="app">
-      <TopBar updater={updater} />
+      <TopBar />
       <Group className="shell" orientation="horizontal" {...shell}>
         <Panel
           id="sidebar"
@@ -200,6 +199,7 @@ function useAppEvents() {
 
     // Downloads asked for in the settings window run here, and both windows hear when they end.
     const offJobs = hostJobs();
+    const offUpdates = hostUpdates();
     const offInstalled = listenForInstalledChanges();
     // A new name changes the recordings list too (its names come from the backend).
     const offPeople = listenForPeople(refreshRecordings);
@@ -210,6 +210,7 @@ function useAppEvents() {
       offStopped();
       offClosed();
       offJobs();
+      offUpdates();
       offInstalled();
       offPeople();
       offImages();
