@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
 import { listen } from "@tauri-apps/api/event";
 import { WindowButtons } from "../components/TopBar";
-import { UpdateCheck, useUpdater } from "../components/UpdateNotice";
+import { UpdateCheck } from "../components/UpdateNotice";
 import { formatSize } from "../components/RecordingsOverview";
 import { listenForInstalledChanges, mirrorJobs, refreshInstalledModels } from "../installed";
 import { getSetting } from "../settingsStore";
@@ -158,7 +158,6 @@ function Page({ section }: { section: SettingsSection }): ReactNode {
 }
 
 function About() {
-  const updater = useUpdater();
   const [info, setInfo] = useState<{ dir: string; log: string; version: string } | null>(null);
   useEffect(() => {
     (async () => {
@@ -173,7 +172,7 @@ function About() {
   return (
     <div className="about">
       <p>
-        Version {info.version} <UpdateCheck updater={updater} />
+        Version {info.version} <UpdateCheck />
       </p>
       <p>
         Data folder: <code>{info.dir}</code>

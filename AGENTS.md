@@ -8,7 +8,7 @@ App is not released yet. Do not prioritize backwards compatibility or repair log
 
 ## Overview
 
-Tauri 2 app: React/TypeScript frontend, Rust backend. Records Discord voice (WASAPI loopback + mic), tracks speakers via Discord RPC, transcribes with whisper.cpp CLI. Each recording is a folder under `recordings/` (auto-saved, unsaved until you click Save) and listed by day in `RecordingsOverview.tsx`; playback supports remote/local/both with transcript auto-scroll. Discord auth is persisted via refresh token. Auto-updates via tauri-plugin-updater (checked on startup, `src/components/UpdateNotice.tsx`).
+Tauri 2 app: React/TypeScript frontend, Rust backend. Records Discord voice (WASAPI loopback + mic), tracks speakers via Discord RPC, transcribes with whisper.cpp CLI. Each recording is a folder under `recordings/` (auto-saved, unsaved until you click Save) and listed by day in `RecordingsOverview.tsx`; playback supports remote/local/both with transcript auto-scroll. Discord auth is persisted via refresh token. Auto-updates via tauri-plugin-updater (`src/updater.ts`: the main window checks on startup and every 6 hours and installs; the settings window asks it to and mirrors its state; never while recording).
 
 ## Website
 
