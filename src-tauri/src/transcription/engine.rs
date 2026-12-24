@@ -26,15 +26,15 @@ fn asset(kind: EngineKind) -> Option<Asset> {
         EngineKind::System => return None,
         EngineKind::Cpu => (
             format!("https://github.com/ggml-org/whisper.cpp/releases/download/{RELEASE}/whisper-bin-x64.zip"),
-            "6ba69e3482d7826214f90a6a9c84ca07782aec1e1d0c6a7c30c994fd5d816ccb",
+            "ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b",
         ),
         EngineKind::Cuda => (
             format!("https://github.com/ggml-org/whisper.cpp/releases/download/{RELEASE}/whisper-bin-win-cuda-12.4.0-x64.zip"),
-            "afef0b881c500958921c3f5523b50e59ee2ec9b6f5cbd25b324c51ed308a957a",
+            "34f872ce724ca1ff0a4afca481853e5ee74250f8cb22153e499f953562846039",
         ),
         EngineKind::Vulkan => (
             format!("https://github.com/NickMarcha/d-scribe/releases/download/engine-{RELEASE}/whisper-bin-win-vulkan-x64.zip"),
-            "97a688c17a574a5b24234064e8b1b9a5c9b33dca4a48977b37005ab29c1741d4",
+            "b02330491b0a41316f633739d77fc67f1e0fc30ccf456e562d786262c185bb1c",
         ),
     };
     Some(Asset { url, sha256 })
@@ -48,11 +48,11 @@ fn asset(kind: EngineKind) -> Option<Asset> {
         EngineKind::System | EngineKind::Cuda => return None,
         EngineKind::Cpu => (
             format!("https://github.com/ggml-org/whisper.cpp/releases/download/{RELEASE}/whisper-bin-ubuntu-x64.tar.gz"),
-            "a72becf15d7917f990f6313867a52638b82b7f9ef237fb0c980dac56a135781c",
+            "a6199027fe5b4239c84171d2bca4c0ff44ec86a515494d5a39b237b212d429bd",
         ),
         EngineKind::Vulkan => (
             format!("https://github.com/NickMarcha/d-scribe/releases/download/engine-{RELEASE}/whisper-bin-linux-vulkan-x64.tar.gz"),
-            "3c623940c9c438867b4d32d1822a179829895c055a6d23be5f2405862abbe0f3",
+            "0a0eea432a8c3806dfb2ec03f47cee4d2461f74784a6a6659f6bca0cae0f210e",
         ),
     };
     Some(Asset { url, sha256 })
