@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { openPath } from "@tauri-apps/plugin-opener";
+import { openOutside } from "../openOutside";
 import { EngineSettings } from "./EngineSettings";
 import { useTasks } from "../tasks";
 import { clearDownloadError, downloadModel, useDownloadErrors } from "../installed";
@@ -210,7 +210,7 @@ export function ModelSettings() {
           {modelsDir && <code>{modelsDir}</code>}
           <button
             type="button"
-            onClick={() => (modelsDir ? openPath(modelsDir) : Promise.reject("unknown")).catch((e) => setStatus(`Failed to open folder: ${e}`))}
+            onClick={() => (modelsDir ? openOutside(modelsDir) : Promise.reject("unknown")).catch((e) => setStatus(`Failed to open folder: ${e}`))}
           >
             Open models folder
           </button>

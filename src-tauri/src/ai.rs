@@ -24,7 +24,7 @@ pub async fn run_command(command: &str, input: &str, work_dir: &Path) -> Result<
     };
     #[cfg(not(windows))]
     let mut cmd = {
-        let mut c = Command::new("sh");
+        let mut c = Command::from(crate::outside::command("sh"));
         c.arg("-c").arg(command);
         c
     };

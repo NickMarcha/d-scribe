@@ -4,6 +4,7 @@ mod auto_record;
 mod discord_rpc;
 mod export;
 mod live;
+mod outside;
 mod paths;
 mod people;
 mod images;
@@ -706,16 +707,6 @@ fn list_installed_model_names_command(app: tauri::AppHandle) -> Result<Vec<Strin
 }
 
 #[tauri::command]
-fn open_models_dir_command(app: tauri::AppHandle) -> Result<(), String> {
-    use tauri_plugin_opener::OpenerExt;
-    let dir = models_dir(&app)?;
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    app.opener()
-        .open_path(dir.to_string_lossy().to_string(), None::<&str>)
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
 async fn list_remote_models_command(
     host: String,
     models_path: Option<String>,
@@ -1305,6 +1296,7 @@ pub fn run() {
             discord_accounts,
             forget_discord_account,
             get_channel_info_command,
+            outside::open_outside,
             auto_record::auto_record_skipped,
             start_recording,
             stop_recording,
@@ -1323,7 +1315,6 @@ pub fn run() {
             list_models_command,
             download_model_command,
             list_installed_model_names_command,
-            open_models_dir_command,
             list_remote_models_command,
             enqueue_transcription,
             retry_transcription,
