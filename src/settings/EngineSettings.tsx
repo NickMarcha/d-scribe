@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import { setSetting, useSetting } from "../settingsStore";
@@ -7,6 +7,7 @@ import { useTasks } from "../tasks";
 import {
   clearDownloadError,
   downloadEngine,
+  ENGINE_LABELS,
   refreshEngineStatus,
   useDownloadErrors,
   useEngineStatus,
@@ -16,14 +17,12 @@ import {
 type Download = Exclude<Kind, "system">;
 
 const ENGINES: { kind: Download; label: string; size: string; linuxSize?: string }[] = [
-  { kind: "cuda", label: "NVIDIA GPU", size: "650 MB" },
-  { kind: "vulkan", label: "GPU (Vulkan)", size: "19 MB", linuxSize: "21 MB" },
-  { kind: "cpu", label: "CPU", size: "8 MB", linuxSize: "10 MB" },
+  { kind: "cuda", label: ENGINE_LABELS.cuda, size: "700 MB" },
+  { kind: "vulkan", label: ENGINE_LABELS.vulkan, size: "17 MB", linuxSize: "20 MB" },
+  { kind: "cpu", label: ENGINE_LABELS.cpu, size: "9 MB", linuxSize: "10 MB" },
 ];
 
-const SYSTEM_LABEL = "Installed whisper.cpp";
-
-const labelOf = (kind: Kind) => (kind === "system" ? SYSTEM_LABEL : ENGINES.find((e) => e.kind === kind)!.label);
+const labelOf = (kind: Kind) => ENGINE_LABELS[kind];
 
 interface GpuDevice {
   /** The name, plus " #2" etc. when several cards share it. This is what gets saved. */
@@ -116,6 +115,7 @@ export function EngineSettings() {
   const offered = ENGINES.filter((e) => engine.available.includes(e.kind));
   const gpuEngines = offered.filter((e) => e.kind !== "cpu");
   const noDriver = gpuEngines.filter((e) => !hasDriver(e.kind));
+  const outdated = (kind: Kind) => engine.outdated.includes(kind);
   // Nothing to download for this system: the only engine is an installed whisper.cpp.
   const systemOnly = engine.systemSupported && offered.length === 0;
 
@@ -126,20 +126,22 @@ export function EngineSettings() {
         <option value="auto">Automatic (fastest installed)</option>
         {engine.systemSupported && (
           <option value="system" disabled={!engine.system && choice !== "system"}>
-            {SYSTEM_LABEL}
+            {ENGINE_LABELS.system}
             {engine.system ? "" : " (not found)"}
           </option>
         )}
         {offered.map((e) => (
-          <option key={e.kind} value={e.kind} disabled={!engine[e.kind] && choice !== e.kind}>
+          <option key={e.kind} value={e.kind} disabled={!engine[e.kind] && !outdated(e.kind) && choice !== e.kind}>
             {e.label}
-            {engine[e.kind] ? "" : " (not installed)"}
+            {engine[e.kind] ? "" : outdated(e.kind) ? " (needs an update)" : " (not installed)"}
           </option>
         ))}
       </select>
       <span className="field-hint">
         {engine.active === "system"
           ? `In use: whisper.cpp installed in ${engine.systemDir}.`
+          : engine.active && outdated(engine.active)
+            ? `The ${labelOf(engine.active)} engine needs an update for this version of d-scribe. Transcriptions wait until it's downloaded.`
           : engine.active
             ? `In use: ${labelOf(engine.active)}.`
             : choice === "system" || systemOnly
@@ -167,26 +169,26 @@ export function EngineSettings() {
           </>
         )}
       </span>
-      {(engine.active === "system" || engine.active === "cuda" || engine.active === "vulkan") && (
+      {(engine.active === "system" || engine.active === "cuda" || engine.active === "vulkan") && !outdated(engine.active) && (
         <GpuChoice key={engine.active} kind={engine.active} />
       )}
       {!systemOnly && <div className="button-row" style={{ marginTop: "0.5rem" }}>
-        {offered.map((e) =>
-          engine[e.kind] ? (
-            <button key={e.kind} type="button" onClick={() => remove(e.kind)} disabled={downloading != null}>
-              Remove {e.label} engine
-            </button>
-          ) : (
-            <button
-              key={e.kind}
-              type="button"
-              onClick={() => download(e.kind)}
-              disabled={downloading != null || !hasDriver(e.kind)}
-            >
-              {downloading === e.kind ? `Downloading ${e.label} engine...` : `Download ${e.label} engine (${(engine.systemSupported && e.linuxSize) || e.size})`}
-            </button>
-          ),
-        )}
+        {offered.map((e) => (
+          <Fragment key={e.kind}>
+            {!engine[e.kind] && (
+              <button type="button" onClick={() => download(e.kind)} disabled={downloading != null || !hasDriver(e.kind)}>
+                {downloading === e.kind
+                  ? `Downloading ${e.label} engine...`
+                  : `${outdated(e.kind) ? "Update" : "Download"} ${e.label} engine (${(engine.systemSupported && e.linuxSize) || e.size})`}
+              </button>
+            )}
+            {(engine[e.kind] || outdated(e.kind)) && (
+              <button type="button" onClick={() => remove(e.kind)} disabled={downloading != null}>
+                Remove {e.label} engine
+              </button>
+            )}
+          </Fragment>
+        ))}
         <button
           type="button"
           onClick={() =>

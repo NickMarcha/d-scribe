@@ -2,8 +2,8 @@ import { useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { createStore } from "./store";
-import { bytesProgress, endTask, runTask, startTask, updateTask } from "./tasks";
-import { refreshEngineStatus } from "./installed";
+import { endTask, runTask, startTask, updateTask } from "./tasks";
+import { engineWait, refreshEngineStatus } from "./installed";
 import { flushDoc } from "./recordings/docs";
 import { refreshRecordings, recordingName } from "./recordings/list";
 import { setStatus } from "./status";
@@ -63,8 +63,8 @@ export function useTranscriptionEvents() {
         if (queue.get().running) updateTask(TASK, { done: payload.done, total: payload.total, unit: "items", label: taskLabel(queue.get()) });
       }),
       listen<{ kind: string; bytesDownloaded: number; totalBytes: number | null }>("engine-download-progress", ({ payload }) => {
-        // The first transcription downloads the CPU engine.
-        if (queue.get().running && payload.kind === "cpu") updateTask(TASK, { ...bytesProgress(payload), label: "Downloading the transcription engine" });
+        const wait = queue.get().running && engineWait(payload);
+        if (wait) updateTask(TASK, wait);
       }),
       listen<{ path: string }>("transcription-finished", ({ payload }) => {
         setStatus(`Transcription of ${recordingName(payload.path)} is done.`);
@@ -114,11 +114,7 @@ export async function transcribeSegment(path: string, slot: LanguageSlot, key: K
       "segment",
       `Transcribing one turn of ${recordingName(path)}`,
       [
-        {
-          // The first transcription downloads the CPU engine.
-          event: "engine-download-progress",
-          map: (p) => (p.kind === "cpu" ? { ...bytesProgress(p), label: "Downloading the transcription engine" } : null),
-        },
+        { event: "engine-download-progress", map: engineWait },
       ],
       () => invoke("transcribe_segment", { path, modelId, languageCode: slot.languageCode, segment: turn }),
     );

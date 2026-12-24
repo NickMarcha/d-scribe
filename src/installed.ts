@@ -2,6 +2,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { emit as emitEvent, emitTo, listen } from "@tauri-apps/api/event";
 import { runTask, bytesProgress, currentTasks, mirrorTasks, subscribe as subscribeTasks, type Task } from "./tasks";
+import { setStatus } from "./status";
 import { isMainWindow } from "./windowLabel";
 
 /**
@@ -17,6 +18,13 @@ import { isMainWindow } from "./windowLabel";
 
 export type EngineKind = "system" | "cuda" | "vulkan" | "cpu";
 
+export const ENGINE_LABELS: Record<EngineKind, string> = {
+  system: "Installed whisper.cpp",
+  cuda: "NVIDIA GPU",
+  vulkan: "GPU (Vulkan)",
+  cpu: "CPU",
+};
+
 export interface EngineStatus {
   /** A whisper-server installed on the system (on PATH), used before the downloaded ones. */
   system: boolean;
@@ -31,7 +39,9 @@ export interface EngineStatus {
   vulkanDriver: boolean;
   /** Engines this system can download, fastest first. */
   available: EngineKind[];
-  /** The engine transcription will use, or null if the chosen one isn't installed. */
+  /** Engines from before d-scribe moved to a newer whisper.cpp. They're downloaded again before they run. */
+  outdated: EngineKind[];
+  /** The engine transcription will use (it can be an outdated one), or null if the chosen one isn't installed. */
   active: EngineKind | null;
 }
 
@@ -61,6 +71,28 @@ export async function refreshInstalledModels() {
 export async function refreshEngineStatus() {
   engine = await invoke<EngineStatus>("engine_status_command");
   emit();
+}
+
+/**
+ * After an update of d-scribe that brings a newer whisper.cpp: downloads the new build of the
+ * engines you had, the one in use first. Transcriptions wait for it in the backend. Run by the
+ * main window at startup; what fails is tried again at the next start or transcription.
+ */
+export async function updateEngines() {
+  await refreshEngineStatus();
+  const { outdated, active } = engine!;
+  for (const kind of [...outdated].sort((a, b) => Number(b === active) - Number(a === active))) {
+    await downloadEngine(kind, ENGINE_LABELS[kind]).catch((e) =>
+      setStatus(`Could not update the ${ENGINE_LABELS[kind]} engine: ${e}`),
+    );
+  }
+}
+
+/** For a transcription's task: the progress of the engine download it waits for, or null for other engines. */
+export function engineWait(p: { kind: string; bytesDownloaded: number; totalBytes: number | null }) {
+  // On Automatic with nothing installed that's the CPU engine.
+  if (p.kind !== (engine?.active ?? "cpu")) return null;
+  return { ...bytesProgress(p), label: "Downloading the transcription engine" };
 }
 
 /** Installed model names; null until the first read. */

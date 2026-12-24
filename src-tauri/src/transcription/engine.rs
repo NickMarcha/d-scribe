@@ -175,21 +175,47 @@ pub fn is_installed(engines_root: &Path, kind: EngineKind) -> bool {
     engine_dir(engines_root, kind).join(server_exe()).exists()
 }
 
+/// Folders of `kind` from other builds than `RELEASE`, not counting half unpacked ones.
+fn old_folders(engines_root: &Path, kind: EngineKind) -> Vec<PathBuf> {
+    let current = engine_dir(engines_root, kind);
+    let prefix = format!("{}-", kind.name());
+    let Ok(entries) = std::fs::read_dir(engines_root) else { return Vec::new() };
+    entries
+        .flatten()
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.starts_with(&prefix) && !name.ends_with(".part")
+        })
+        .map(|e| e.path())
+        .filter(|p| *p != current && p.is_dir())
+        .collect()
+}
+
+/// Whether d-scribe was updated to a new whisper.cpp build and `kind` is still the old one. The
+/// old folder stays until the new build is installed, so this holds after a failed download or a
+/// restart. The old build is never run.
+pub fn is_outdated(engines_root: &Path, kind: EngineKind) -> bool {
+    asset(kind).is_some()
+        && !is_installed(engines_root, kind)
+        && old_folders(engines_root, kind).iter().any(|dir| dir.join(server_exe()).exists())
+}
+
 /// The engine to run. `choice` is the "engine" setting: "auto" (or empty) picks the fastest
 /// installed engine and returns None when none is installed; a specific engine that isn't
 /// installed is an error, so a broken choice isn't silently replaced by another engine.
+/// An outdated engine counts as installed: check `is_installed` and download it before running.
 pub fn chosen_engine(engines_root: &Path, choice: &str) -> Result<Option<(EngineKind, PathBuf)>, String> {
     if choice.is_empty() || choice == "auto" {
         return Ok(EngineKind::ALL
             .into_iter()
-            .find(|k| is_installed(engines_root, *k))
+            .find(|k| is_installed(engines_root, *k) || is_outdated(engines_root, *k))
             .map(|k| (k, engine_dir(engines_root, k))));
     }
     let kind = EngineKind::parse(choice)?;
     if kind == EngineKind::System && !is_installed(engines_root, kind) {
         return Err("whisper-server was not found. Install whisper.cpp, or pick another engine in Settings > Models.".into());
     }
-    if !is_installed(engines_root, kind) {
+    if !is_installed(engines_root, kind) && !is_outdated(engines_root, kind) {
         return Err(format!(
             "The {} engine is not installed. Download it in Settings > Models, or set the engine to Automatic.",
             kind.label()
@@ -543,17 +569,89 @@ mod tests {
             std::fs::read_dir(&root).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         assert_eq!(names, [format!("cpu-{RELEASE}")]);
     }
+
+    fn install_old(root: &Path, kind: EngineKind) -> PathBuf {
+        let dir = root.join(format!("{}-b1234", kind.name()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(server_exe()), "").unwrap();
+        dir
+    }
+
+    #[test]
+    fn an_engine_from_an_older_build_is_kept_until_the_new_one_is_installed() {
+        let root = temp_dir();
+        install(&root, EngineKind::Cpu);
+        let old = install_old(&root, EngineKind::Vulkan);
+        // Left by an update that stopped while unpacking.
+        let half = root.join(format!("vulkan-{RELEASE}.part"));
+        std::fs::create_dir_all(&half).unwrap();
+        std::fs::write(half.join(server_exe()), "").unwrap();
+
+        remove_old_engines(&root);
+        assert!(old.exists());
+        assert!(!half.exists());
+        assert!(is_outdated(&root, EngineKind::Vulkan));
+        assert!(!is_outdated(&root, EngineKind::Cpu));
+        // Automatic waits for it rather than dropping to the slower engine, and never runs the old one.
+        for choice in ["auto", "vulkan"] {
+            let (kind, dir) = chosen_engine(&root, choice).unwrap().unwrap();
+            assert_eq!((kind, is_installed(&root, kind)), (EngineKind::Vulkan, false));
+            assert_ne!(dir, old);
+        }
+
+        install(&root, EngineKind::Vulkan);
+        assert!(!is_outdated(&root, EngineKind::Vulkan));
+        remove_old_engines(&root);
+        assert!(!old.exists());
+        assert!(is_installed(&root, EngineKind::Vulkan));
+    }
+
+    #[test]
+    fn half_unpacked_and_unknown_folders_are_not_outdated_engines() {
+        let root = temp_dir();
+        for name in ["vulkan-b1234.part", "metal-b1234"] {
+            std::fs::create_dir_all(root.join(name)).unwrap();
+            std::fs::write(root.join(name).join(server_exe()), "").unwrap();
+        }
+        std::fs::create_dir_all(root.join("vulkan-b1")).unwrap(); // no server in it
+        assert!(!EngineKind::ALL.iter().any(|k| is_outdated(&root, *k)));
+        remove_old_engines(&root);
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn removing_an_engine_takes_its_old_build_too() {
+        let root = temp_dir();
+        install(&root, EngineKind::Cpu);
+        install_old(&root, EngineKind::Vulkan);
+        remove_engine(&root, EngineKind::Vulkan).unwrap();
+        assert!(!is_outdated(&root, EngineKind::Vulkan));
+        assert!(is_installed(&root, EngineKind::Cpu));
+        remove_engine(&root, EngineKind::Cpu).unwrap();
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+    }
 }
 
-/// Deletes engines from older pinned builds and leftover downloads. Run at startup, before
-/// anything can be using an engine.
+/// Removes a downloaded engine, whichever build it is.
+pub fn remove_engine(engines_root: &Path, kind: EngineKind) -> Result<(), String> {
+    let mut dirs = old_folders(engines_root, kind);
+    dirs.extend(Some(engine_dir(engines_root, kind)).filter(|d| d.exists()));
+    dirs.iter().try_for_each(|dir| std::fs::remove_dir_all(dir).map_err(|e| e.to_string()))
+}
+
+/// Deletes engines from older pinned builds and leftover downloads, but keeps an old build whose
+/// new one isn't installed yet (`is_outdated`). Run at startup, before anything can be using an
+/// engine.
 pub fn remove_old_engines(engines_root: &Path) {
     let Ok(entries) = std::fs::read_dir(engines_root) else { return };
-    let current: Vec<PathBuf> = EngineKind::ALL.iter().map(|k| engine_dir(engines_root, *k)).collect();
+    let mut keep: Vec<PathBuf> = EngineKind::ALL.iter().map(|k| engine_dir(engines_root, *k)).collect();
+    for kind in EngineKind::ALL.into_iter().filter(|k| is_outdated(engines_root, *k)) {
+        keep.extend(old_folders(engines_root, kind));
+    }
     // The system engine lives outside this folder.
     for entry in entries.flatten() {
         let path = entry.path();
-        if current.contains(&path) {
+        if keep.contains(&path) {
             continue;
         }
         let result = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
@@ -572,7 +670,7 @@ fn file_sha256(path: &Path) -> Result<String, String> {
     Ok(hasher.finalize().iter().map(|b| format!("{:02x}", b)).collect())
 }
 
-/// Downloads and unpacks an engine. Returns its directory.
+/// Downloads and unpacks an engine, in place of an older build. Returns its directory.
 pub async fn download_engine<F>(engines_root: &Path, kind: EngineKind, on_progress: F) -> Result<PathBuf, String>
 where
     F: FnMut(u64, Option<u64>) + Send,
@@ -602,6 +700,12 @@ where
     let _ = std::fs::remove_file(&archive);
     result?;
     std::fs::rename(&tmp_dir, &dir).map_err(|e| e.to_string())?;
+    for old in old_folders(engines_root, kind) {
+        // What can't be deleted now goes at the next start.
+        if let Err(e) = std::fs::remove_dir_all(&old) {
+            log::warn!("[engine] Could not remove {}: {}", old.display(), e);
+        }
+    }
     Ok(dir)
 }
 
