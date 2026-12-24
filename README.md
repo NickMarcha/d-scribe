@@ -29,6 +29,11 @@ Download the installer from the [website](https://nickmarcha.github.io/d-scribe/
 
 Windows may say "Windows protected your PC", because the installer isn't signed with a paid certificate. Click **More info**, then **Run anyway**. After that, d-scribe updates itself.
 
+On Linux, get one of these from [Releases](https://github.com/NickMarcha/d-scribe/releases). It needs a 64-bit system with PipeWire that is at least as new as Ubuntu 22.04.
+
+- **AppImage**, for any distribution, Arch included: make it executable (`chmod +x d-scribe_*.AppImage`) and run it. PipeWire's command-line tools have to be installed (`pw-record`, `pw-link` and `pw-dump`, usually in a package called `pipewire`, `pipewire-bin` or `pipewire-utils`).
+- **.deb** for Debian and Ubuntu, or **.rpm** for Fedora: these install what they need.
+
 ### 2. Get access to Discord
 
 d-scribe reads who is speaking from your Discord app. Discord only allows that for accounts on an app's tester list, so pick one:
@@ -79,7 +84,7 @@ Settings has buttons to open these folders. Nothing is uploaded unless you set u
 
 ## Developing d-scribe
 
-d-scribe is a [Tauri 2](https://tauri.app) app: React and TypeScript for the window, Rust for recording, Discord and transcription. The installer is for Windows. It also builds and runs on Linux with PipeWire, for now only from source.
+d-scribe is a [Tauri 2](https://tauri.app) app: React and TypeScript for the window, Rust for recording, Discord and transcription. It builds on Windows and on Linux with PipeWire.
 
 ### Run from source
 

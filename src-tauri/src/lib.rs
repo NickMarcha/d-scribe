@@ -700,6 +700,12 @@ async fn download_model_command(
     })
 }
 
+/// Starts d-scribe again after an update that doesn't do it itself.
+#[tauri::command]
+fn restart_app(app: tauri::AppHandle) {
+    app.request_restart();
+}
+
 #[tauri::command]
 fn list_installed_model_names_command(app: tauri::AppHandle) -> Result<Vec<String>, String> {
     let dir = models_dir(&app)?;
@@ -1297,6 +1303,7 @@ pub fn run() {
             forget_discord_account,
             get_channel_info_command,
             outside::open_outside,
+            restart_app,
             auto_record::auto_record_skipped,
             start_recording,
             stop_recording,

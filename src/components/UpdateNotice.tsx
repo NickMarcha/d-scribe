@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 
 type State =
@@ -51,6 +52,8 @@ export function useUpdater(): Updater {
           if (total) setState({ kind: "installing", percent: Math.round((received / total) * 100) });
         }
       });
+      // On Linux the new version is only put in place.
+      await invoke("restart_app");
     } catch (e) {
       setState({ kind: "error", message: String(e) });
     }
