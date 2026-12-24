@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { UpdateNotice, type Updater } from "./UpdateNotice";
+import { UpdateNotice } from "./UpdateNotice";
 import { setAutoRecord, setAutoTranscribe, useAutoRecord, useAutoTranscribe } from "../automation";
 import { toggleSidebar, togglePanel, useWorkspace } from "../workspace/store";
 import { openSettings } from "../navigation";
@@ -22,7 +22,7 @@ type ChannelInfo = {
  * Auto-record and Auto-transcribe switches, Settings, and the window buttons. Drag its empty parts
  * to move the window; double-click to maximize.
  */
-export function TopBar({ updater }: { updater: Updater }) {
+export function TopBar() {
   const ws = useWorkspace();
   const autoRecord = useAutoRecord();
   const autoTranscribe = useAutoTranscribe();
@@ -54,7 +54,7 @@ export function TopBar({ updater }: { updater: Updater }) {
           <input type="checkbox" role="switch" checked={autoTranscribe} onChange={(e) => setAutoTranscribe(e.target.checked)} />
           Auto-transcribe
         </label>
-        <UpdateNotice updater={updater} />
+        <UpdateNotice />
         <DiscordStatus />
         <button type="button" onClick={() => openSettings()} title="Settings (Ctrl+,)">
           Settings
