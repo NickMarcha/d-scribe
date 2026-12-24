@@ -4,6 +4,8 @@ mod auto_record;
 mod discord_rpc;
 mod export;
 mod live;
+#[cfg(any(target_os = "linux", test))]
+mod media;
 mod outside;
 mod paths;
 mod people;
@@ -1226,7 +1228,7 @@ pub fn run() {
     let _log_path = init_logger().ok();
     discord_rpc::fake::log_if_active();
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         // Must be first: a second launch (e.g. from the Start menu while in the tray) shows this
         // window instead of starting another copy with its own Discord connection.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| tray::show_main_window(app)))
@@ -1246,7 +1248,10 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_shell::init())
-        .plugin(tauri_plugin_store::Builder::default().build())
+        .plugin(tauri_plugin_store::Builder::default().build());
+    #[cfg(target_os = "linux")]
+    let builder = builder.plugin(media::plugin());
+    builder
         .setup(|app| {
             paths::ensure_directories(app.handle())?;
             remove_old_engines(&paths::engines_dir(app.handle())?);

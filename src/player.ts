@@ -76,10 +76,16 @@ function onTime(a: HTMLAudioElement) {
   player.set({ ...s, time: a.currentTime, duration: Number.isFinite(a.duration) ? a.duration : s.duration });
 }
 
+/** On Linux the backend serves the audio itself (`media.rs`). */
+function mediaSrc(path: string) {
+  const url = (window as { __MEDIA_URL__?: string }).__MEDIA_URL__;
+  return url ? url + encodeURIComponent(path) : convertFileSrc(path);
+}
+
 function setSource(a: HTMLAudioElement, path: string | null) {
   if (a.dataset.path === (path ?? "")) return;
   a.dataset.path = path ?? "";
-  if (path) a.src = convertFileSrc(path);
+  if (path) a.src = mediaSrc(path);
   else a.removeAttribute("src");
 }
 
