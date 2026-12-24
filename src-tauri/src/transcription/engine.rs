@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 /// Pinned whisper.cpp build. Every archive has whisper-server and the ggml libraries in one
 /// folder. On a bump, the `engine` workflow builds the Vulkan engines for the new build and
 /// writes the SHA256 values into `asset`.
-const RELEASE: &str = "b5454";
+const RELEASE: &str = "b5907";
 
 /// A downloadable engine build for this system.
 struct Asset {
