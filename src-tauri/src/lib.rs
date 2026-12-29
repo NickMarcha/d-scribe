@@ -34,7 +34,7 @@ use tokio::sync::mpsc;
 use transcription::{
     chosen_engine, device_index, download_engine, download_model_with_progress, engine_dir, extract_segment, gpu_devices,
     is_installed, list_installed_model_names, list_models, resolve_model_path, transcribe_via_api,
-    remove_old_engines, EngineKind, Engine, RemoteTranscriptionConfig, WhisperServer,
+    is_outdated, remove_engine, remove_old_engines, EngineKind, Engine, RemoteTranscriptionConfig, WhisperServer,
 };
 
 #[tauri::command]
@@ -750,34 +750,60 @@ fn setting_str(app: &tauri::AppHandle, key: &str) -> String {
 
 /// The engine from the "engine" setting ("auto", "system", "cpu", "cuda" or "vulkan") with the GPU from
 /// "gpu_device_<engine>" (a device name; empty = the engine's default GPU).
-/// Ok(None) on Automatic with nothing installed.
+/// Ok(None) when it has to be downloaded first: on Automatic with nothing installed, or when it's
+/// from an older build.
 fn configured_engine(app: &tauri::AppHandle) -> Result<Option<Engine>, String> {
     let root = paths::engines_dir(app)?;
     let Some((kind, dir)) = chosen_engine(&root, &setting_str(app, "engine"))? else {
         return Ok(None);
     };
+    if !is_installed(&root, kind) {
+        return Ok(None);
+    }
     let device = device_index(kind, &dir, &setting_str(app, &format!("gpu_device_{}", kind.name())))?;
     Ok(Some(Engine { kind, dir, device }))
 }
 
-/// The configured engine. On Automatic with nothing installed, downloads the small CPU engine
-/// (where there is one to download).
+/// The configured engine. Downloads it first when it's from an older build (or waits for that
+/// download, which the main window starts). On Automatic with nothing installed, downloads the
+/// small CPU engine (where there is one to download).
 async fn ensure_engine(app: &tauri::AppHandle) -> Result<Engine, String> {
     if let Some(engine) = configured_engine(app)? {
         return Ok(engine);
     }
-    if !EngineKind::available().contains(&EngineKind::Cpu) {
-        return Err(transcription::INSTALL_HINT.into());
+    match chosen_engine(&paths::engines_dir(app)?, &setting_str(app, "engine"))? {
+        Some((kind, _)) => {
+            install_engine(app, kind).await.map_err(|e| format!("Could not update the {} engine: {}", kind.label(), e))?
+        }
+        None if EngineKind::available().contains(&EngineKind::Cpu) => install_engine(app, EngineKind::Cpu).await?,
+        None => return Err(transcription::INSTALL_HINT.into()),
     }
-    let app_emit = app.clone();
-    let dir = download_engine(&paths::engines_dir(app)?, EngineKind::Cpu, move |done, total| {
-        let _ = app_emit.emit(
+    configured_engine(app)?.ok_or_else(|| "The transcription engine was removed.".into())
+}
+
+/// Downloads an engine, sending `engine-download-progress` on the way.
+async fn install_engine(app: &tauri::AppHandle, kind: EngineKind) -> Result<(), String> {
+    download_engine(&paths::engines_dir(app)?, kind, |done, total| {
+        let _ = app.emit(
             "engine-download-progress",
-            serde_json::json!({ "kind": "cpu", "bytesDownloaded": done, "totalBytes": total }),
+            serde_json::json!({ "kind": kind.name(), "bytesDownloaded": done, "totalBytes": total }),
         );
     })
-    .await?;
-    Ok(Engine { kind: EngineKind::Cpu, dir, device: None })
+    .await
+    .map(|_| ())
+}
+
+/// Waits for `work`, or gives it up and returns None once `stop` says so.
+async fn unless_stopped<T>(stop: impl Fn() -> bool, work: impl std::future::Future<Output = T>) -> Option<T> {
+    let stopped = async {
+        while !stop() {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+    };
+    tokio::select! {
+        done = work => Some(done),
+        _ = stopped => None,
+    }
 }
 
 /// GPUs an installed engine can use, for the graphics card choice in Settings.
@@ -801,6 +827,8 @@ fn engine_status_command(app: tauri::AppHandle) -> Result<serde_json::Value, Str
         "cpu": is_installed(&root, EngineKind::Cpu),
         "cuda": is_installed(&root, EngineKind::Cuda),
         "vulkan": is_installed(&root, EngineKind::Vulkan),
+        // From an older build: downloaded again before they run (`active` can be one of these).
+        "outdated": EngineKind::ALL.iter().filter(|k| is_outdated(&root, **k)).map(|k| k.name()).collect::<Vec<_>>(),
         "nvidia": nvidia,
         "vulkanDriver": vulkan_driver,
         "available": EngineKind::available().iter().map(|k| k.name()).collect::<Vec<_>>(),
@@ -810,18 +838,7 @@ fn engine_status_command(app: tauri::AppHandle) -> Result<serde_json::Value, Str
 
 #[tauri::command]
 async fn download_engine_command(app: tauri::AppHandle, kind: String) -> Result<(), String> {
-    let kind = EngineKind::parse(&kind)?;
-    let root = paths::engines_dir(&app)?;
-    let app_emit = app.clone();
-    let kind_name = kind.name();
-    download_engine(&root, kind, move |done, total| {
-        let _ = app_emit.emit(
-            "engine-download-progress",
-            serde_json::json!({ "kind": kind_name, "bytesDownloaded": done, "totalBytes": total }),
-        );
-    })
-    .await?;
-    Ok(())
+    install_engine(&app, EngineKind::parse(&kind)?).await
 }
 
 #[tauri::command]
@@ -830,8 +847,7 @@ fn remove_engine_command(app: tauri::AppHandle, kind: String) -> Result<(), Stri
     if kind == EngineKind::System {
         return Err("whisper.cpp is installed on the system; remove it with your package manager.".into());
     }
-    let dir = engine_dir(&paths::engines_dir(&app)?, kind);
-    std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())
+    remove_engine(&paths::engines_dir(&app)?, kind)
 }
 
 /// A model from the registry in Settings: a downloaded Whisper model or one on a remote API.
@@ -925,7 +941,8 @@ fn transcription_blocker(app: tauri::AppHandle, model_ids: Vec<String>) -> Optio
     }
     match configured_engine(&app) {
         Err(e) => Some(Blocker::new("engine", e)),
-        // Automatic with nothing installed downloads the CPU engine where there is one.
+        // Automatic with nothing installed downloads the CPU engine where there is one. (An
+        // outdated engine means this system has downloads, the CPU engine among them.)
         Ok(None) if !EngineKind::available().contains(&EngineKind::Cpu) => {
             Some(Blocker::new("no-engine", transcription::INSTALL_HINT))
         }
@@ -1042,7 +1059,11 @@ async fn transcribe_turns(
     let (remote_config, main_server, english_server) = match model {
         ModelChoice::Remote(config) => (Some(config), None, None),
         ModelChoice::Local(model) => {
-            let engine = ensure_engine(app).await?;
+            // The download can take minutes; Stop, or a call to transcribe live, ends the wait.
+            let Some(engine) = unless_stopped(&stop, ensure_engine(app)).await else {
+                return Ok(queue::Outcome::Stopped);
+            };
+            let engine = engine?;
             let logs = paths::log_file_path(app)?;
             let main = WhisperServer::start(&engine, &model, &logs.with_file_name("whisper-server.log")).await?;
             let english = match english {
@@ -1352,4 +1373,19 @@ pub fn run() {
                 transcription::stop_servers();
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unless_stopped;
+    use std::time::{Duration, Instant};
+
+    #[tokio::test]
+    async fn stopping_ends_the_wait_for_a_download() {
+        assert_eq!(unless_stopped(|| false, async { 1 }).await, Some(1));
+        let start = Instant::now();
+        let stop = || start.elapsed() > Duration::from_millis(300);
+        assert_eq!(unless_stopped(stop, tokio::time::sleep(Duration::from_secs(60))).await, None);
+        assert!(start.elapsed() < Duration::from_secs(10));
+    }
 }

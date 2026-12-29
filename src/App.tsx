@@ -27,7 +27,7 @@ import { isRecording, onStopped, stopRecording, useRecorderEvents } from "./reco
 import { closeDoc, flushAll, listenForBackendChanges, setSaveErrorHandler } from "./recordings/docs";
 import { refreshRecordings } from "./recordings/list";
 import { useTranscriptionEvents } from "./transcribe";
-import { hostJobs, listenForInstalledChanges } from "./installed";
+import { hostJobs, listenForInstalledChanges, updateEngines } from "./installed";
 import { listenForPeople } from "./people";
 import { listenForImages } from "./images";
 import { setStatus, useStatus } from "./status";
@@ -201,6 +201,7 @@ function useAppEvents() {
     const offJobs = hostJobs();
     const offUpdates = hostUpdates();
     const offInstalled = listenForInstalledChanges();
+    updateEngines().catch((e) => console.error("Could not read engines:", e));
     // A new name changes the recordings list too (its names come from the backend).
     const offPeople = listenForPeople(refreshRecordings);
     const offImages = listenForImages();
