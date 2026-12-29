@@ -2,7 +2,7 @@
 
 ![d-scribe logo](src/assets/d-scribe-logo.svg)
 
-d-scribe is a Windows app that records your Discord calls and turns them into a transcript with a speaker name on every line. Transcription runs on your own PC with [whisper.cpp](https://github.com/ggml-org/whisper.cpp).
+d-scribe is an app for Windows and Linux that records your Discord calls and turns them into a transcript with a speaker name on every line. Transcription runs on your own PC with [whisper.cpp](https://github.com/ggml-org/whisper.cpp).
 
 - **Just want to use it?** Download it from the [website](https://nickmarcha.github.io/d-scribe/) and follow [Using d-scribe](#using-d-scribe) below.
 - **Need help, or tester access?** Join the [d-scribe Discord](https://discord.gg/WPvhz8x7SF).
@@ -18,7 +18,7 @@ It's a personal project, so expect rough edges.
 - Handles calls that switch between Norwegian (or another language) and English.
 - Read, search, fix and re-transcribe the transcript. Click a line to hear it.
 - Talk time and words per minute per person, subtitle export (SRT, VTT), and summaries with an AI tool you already use.
-- Can record automatically when you join a call with someone, from the tray, and start with Windows.
+- Can record automatically when you join a call with someone, from the tray, and start when you log in.
 - Each call is a plain folder on your PC. The audio of unsaved calls is cleaned up after a while and the transcript stays; saved calls keep both.
 
 ## Using d-scribe
