@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { openOutside } from "../openOutside";
 import { setSetting, useSetting } from "../settingsStore";
 import { setStatus } from "../status";
 import "../components/Session.css";
@@ -99,7 +99,7 @@ export function DiscordSettings() {
         {ACCESS_REQUEST_URL && (
           <>
             {" "}
-            <button type="button" className="link-button" onClick={() => openUrl(ACCESS_REQUEST_URL)}>
+            <button type="button" className="link-button" onClick={() => openOutside(ACCESS_REQUEST_URL)}>
               Request access on the d-scribe Discord
             </button>
           </>
@@ -131,7 +131,7 @@ export function DiscordSettings() {
           <ol>
             <li>
               Go to{" "}
-              <button type="button" className="link-button" onClick={() => openUrl("https://discord.com/developers/applications")}>
+              <button type="button" className="link-button" onClick={() => openOutside("https://discord.com/developers/applications")}>
                 Discord Developer Portal
               </button>
             </li>

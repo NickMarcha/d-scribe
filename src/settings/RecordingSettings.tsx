@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { openPath } from "@tauri-apps/plugin-opener";
+import { openOutside } from "../openOutside";
 import { enable as enableAutostart, disable as disableAutostart, isEnabled as isAutostartEnabled } from "@tauri-apps/plugin-autostart";
 import { setAutoRecord, setAutoTranscribe, useAutoRecord, useAutoTranscribe } from "../automation";
 import { setStatus } from "../status";
@@ -126,7 +126,7 @@ export function RecordingSettings() {
         <div className="button-row" style={{ marginTop: 0 }}>
           <code>{recordingsDir}</code>
           {recordingsDir && (
-            <button type="button" onClick={() => openPath(recordingsDir).catch((e) => setStatus(`Failed to open folder: ${e}`))}>
+            <button type="button" onClick={() => openOutside(recordingsDir).catch((e) => setStatus(`Failed to open folder: ${e}`))}>
               Open folder
             </button>
           )}

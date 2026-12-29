@@ -2,7 +2,7 @@ import { Fragment, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import { setSetting, useSetting } from "../settingsStore";
-import { openPath } from "@tauri-apps/plugin-opener";
+import { openOutside } from "../openOutside";
 import { useTasks } from "../tasks";
 import {
   clearDownloadError,
@@ -193,7 +193,7 @@ export function EngineSettings() {
           type="button"
           onClick={() =>
             invoke<string>("get_engines_dir")
-              .then((dir) => openPath(dir))
+              .then((dir) => openOutside(dir))
               .catch((e) => setError(`Could not open the folder: ${e}`))
           }
         >

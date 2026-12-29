@@ -243,7 +243,7 @@ pub struct GpuDevice {
 
 fn hidden_command(exe: &Path) -> Command {
     #[cfg_attr(not(windows), allow(unused_mut))]
-    let mut cmd = Command::new(exe);
+    let mut cmd = crate::outside::command(exe);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

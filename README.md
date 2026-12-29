@@ -2,7 +2,7 @@
 
 ![d-scribe logo](src/assets/d-scribe-logo.svg)
 
-d-scribe is a Windows app that records your Discord calls and turns them into a transcript with a speaker name on every line. Transcription runs on your own PC with [whisper.cpp](https://github.com/ggml-org/whisper.cpp).
+d-scribe is an app for Windows and Linux that records your Discord calls and turns them into a transcript with a speaker name on every line. Transcription runs on your own PC with [whisper.cpp](https://github.com/ggml-org/whisper.cpp).
 
 - **Just want to use it?** Download it from the [website](https://nickmarcha.github.io/d-scribe/) and follow [Using d-scribe](#using-d-scribe) below.
 - **Need help, or tester access?** Join the [d-scribe Discord](https://discord.gg/WPvhz8x7SF).
@@ -18,7 +18,7 @@ It's a personal project, so expect rough edges.
 - Handles calls that switch between Norwegian (or another language) and English.
 - Read, search, fix and re-transcribe the transcript. Click a line to hear it.
 - Talk time and words per minute per person, subtitle export (SRT, VTT), and summaries with an AI tool you already use.
-- Can record automatically when you join a call with someone, from the tray, and start with Windows.
+- Can record automatically when you join a call with someone, from the tray, and start when you log in.
 - Each call is a plain folder on your PC. The audio of unsaved calls is cleaned up after a while and the transcript stays; saved calls keep both.
 
 ## Using d-scribe
@@ -28,6 +28,11 @@ It's a personal project, so expect rough edges.
 Download the installer from the [website](https://nickmarcha.github.io/d-scribe/) (or [Releases](https://github.com/NickMarcha/d-scribe/releases)) and run it. You need Windows 10 or 11 and the Discord desktop app.
 
 Windows may say "Windows protected your PC", because the installer isn't signed with a paid certificate. Click **More info**, then **Run anyway**. After that, d-scribe updates itself.
+
+On Linux, get one of these from [Releases](https://github.com/NickMarcha/d-scribe/releases). It needs a 64-bit system with PipeWire that is at least as new as Ubuntu 22.04.
+
+- **AppImage**, for any distribution, Arch included: make it executable (`chmod +x d-scribe_*.AppImage`) and run it. PipeWire's command-line tools have to be installed (`pw-record`, `pw-link` and `pw-dump`, usually in a package called `pipewire`, `pipewire-bin` or `pipewire-utils`).
+- **.deb** for Debian and Ubuntu, or **.rpm** for Fedora: these install what they need.
 
 ### 2. Get access to Discord
 
@@ -79,7 +84,7 @@ Settings has buttons to open these folders. Nothing is uploaded unless you set u
 
 ## Developing d-scribe
 
-d-scribe is a [Tauri 2](https://tauri.app) app: React and TypeScript for the window, Rust for recording, Discord and transcription. The installer is for Windows. It also builds and runs on Linux with PipeWire, for now only from source.
+d-scribe is a [Tauri 2](https://tauri.app) app: React and TypeScript for the window, Rust for recording, Discord and transcription. It builds on Windows and on Linux with PipeWire.
 
 ### Run from source
 

@@ -4,6 +4,9 @@ mod auto_record;
 mod discord_rpc;
 mod export;
 mod live;
+#[cfg(any(target_os = "linux", test))]
+mod media;
+mod outside;
 mod paths;
 mod people;
 mod images;
@@ -712,16 +715,6 @@ fn list_installed_model_names_command(app: tauri::AppHandle) -> Result<Vec<Strin
 }
 
 #[tauri::command]
-fn open_models_dir_command(app: tauri::AppHandle) -> Result<(), String> {
-    use tauri_plugin_opener::OpenerExt;
-    let dir = models_dir(&app)?;
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    app.opener()
-        .open_path(dir.to_string_lossy().to_string(), None::<&str>)
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
 async fn list_remote_models_command(
     host: String,
     models_path: Option<String>,
@@ -1256,7 +1249,7 @@ pub fn run() {
     let _log_path = init_logger().ok();
     discord_rpc::fake::log_if_active();
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         // Must be first: a second launch (e.g. from the Start menu while in the tray) shows this
         // window instead of starting another copy with its own Discord connection.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| tray::show_main_window(app)))
@@ -1276,7 +1269,10 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_shell::init())
-        .plugin(tauri_plugin_store::Builder::default().build())
+        .plugin(tauri_plugin_store::Builder::default().build());
+    #[cfg(target_os = "linux")]
+    let builder = builder.plugin(media::plugin());
+    builder
         .setup(|app| {
             paths::ensure_directories(app.handle())?;
             remove_old_engines(&paths::engines_dir(app.handle())?);
@@ -1332,6 +1328,7 @@ pub fn run() {
             discord_accounts,
             forget_discord_account,
             get_channel_info_command,
+            outside::open_outside,
             restart_app,
             auto_record::auto_record_skipped,
             start_recording,
@@ -1351,7 +1348,6 @@ pub fn run() {
             list_models_command,
             download_model_command,
             list_installed_model_names_command,
-            open_models_dir_command,
             list_remote_models_command,
             enqueue_transcription,
             retry_transcription,

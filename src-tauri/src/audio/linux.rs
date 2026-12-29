@@ -16,7 +16,7 @@ use super::{AudioDevice, AudioDevices, Source, Track, GAP_MS};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::io::Read;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
@@ -128,7 +128,7 @@ impl Recorder {
             }
         };
         props.push_str(" }");
-        let mut child = Command::new("pw-record")
+        let mut child = crate::outside::command("pw-record")
             .args(["--raw", "--format", "s16", "--rate"])
             .arg(SAMPLE_RATE.to_string())
             .arg("--channels")
@@ -217,7 +217,7 @@ fn mono(frame: &[u8]) -> i16 {
 }
 
 fn dump() -> Result<Vec<Value>, String> {
-    let out = Command::new("pw-dump")
+    let out = crate::outside::command("pw-dump")
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
@@ -230,7 +230,7 @@ fn dump() -> Result<Vec<Value>, String> {
 
 fn link(out: u64, inp: u64) {
     // Fails harmlessly when the link already exists.
-    let _ = Command::new("pw-link")
+    let _ = crate::outside::command("pw-link")
         .args([out.to_string(), inp.to_string()])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
