@@ -60,6 +60,7 @@ export interface EngineStatus {
   vulkanDriver: boolean;
   active: "system" | "cuda" | "vulkan" | "cpu" | null;
   available: ("cuda" | "vulkan" | "cpu")[];
+  outdated: ("cuda" | "vulkan" | "cpu")[];
 }
 
 export type Args = Record<string, any>;
@@ -156,7 +157,7 @@ export class FakeBackend {
     }
     this.installedModels = [...(opts.installedModels ?? [])];
     this.people = clone(opts.people ?? {});
-    this.engine = { system: false, systemSupported: false, systemDir: null, cpu: true, cuda: false, vulkan: false, nvidia: false, vulkanDriver: true, active: "cpu", available: ["cuda", "vulkan", "cpu"], ...opts.engine };
+    this.engine = { system: false, systemSupported: false, systemDir: null, cpu: true, cuda: false, vulkan: false, nvidia: false, vulkanDriver: true, active: "cpu", available: ["cuda", "vulkan", "cpu"], outdated: [], ...opts.engine };
     this.controlled = new Set([...DEFAULT_CONTROLLED, ...(opts.control ?? [])]);
   }
 
