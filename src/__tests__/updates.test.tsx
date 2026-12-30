@@ -15,6 +15,7 @@ function backendWithUpdate() {
   backend.handlers["plugin:updater|download"] = () => 8;
   backend.handlers["plugin:updater|install"] = () => null;
   backend.handlers["restart_app"] = () => null;
+  backend.handlers["updated_by_package_manager"] = () => false;
   return backend;
 }
 
@@ -63,6 +64,18 @@ describe("updates", () => {
     expect(await screen.findByText(/Stop the recording first/)).toBeInTheDocument();
     expect(backend.callsTo("plugin:updater|download")).toHaveLength(0);
     expect(screen.getByRole("button", { name: "Install and restart" })).toBeEnabled();
+  });
+
+  it("leaves the update to the package manager when that installed d-scribe", async () => {
+    const backend = backendWithUpdate();
+    backend.handlers["updated_by_package_manager"] = () => true;
+    const user = await renderApp();
+    expect(await screen.findByText("Version 0.9.0 is available.")).toBeInTheDocument();
+    expect(screen.getByText("Update it with your package manager.")).toBeInTheDocument();
+    const settings = await openSettingsWindow(user);
+    await user.click(settings.getByRole("button", { name: "About" }));
+    expect(await settings.findByText("Update it with your package manager.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Install and restart" })).not.toBeInTheDocument();
   });
 
   it("the settings window asks the main window and shows its state", async () => {

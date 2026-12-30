@@ -38,6 +38,16 @@ pub fn open_outside(target: String) -> Result<(), String> {
     tauri_plugin_opener::open_url(target, None::<&str>).map_err(|e| e.to_string())
 }
 
+/// Whether a package manager installed d-scribe and updates it, as the AUR package does. That
+/// package has the .deb's program in it, which would otherwise try to update itself with dpkg.
+#[tauri::command]
+pub fn updated_by_package_manager() -> bool {
+    // An AppImage updates itself, also next to an installed package.
+    cfg!(target_os = "linux")
+        && std::env::var_os("APPIMAGE").is_none()
+        && std::path::Path::new("/usr/share/d-scribe/package-manager").exists()
+}
+
 /// The variables to change: paths inside the AppImage are taken out, and a variable with nothing
 /// left is removed (None).
 #[cfg(any(target_os = "linux", test))]

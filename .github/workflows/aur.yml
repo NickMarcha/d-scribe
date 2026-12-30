@@ -1,0 +1,51 @@
+name: aur
+
+# Updates the AUR package d-scribe-bin (packaging/aur) when a release is published. It repackages
+# the release's .deb. Run it by hand to send a version again, for example after adding the key.
+#
+# Needs the secret AUR_SSH_PRIVATE_KEY; without it the package is left alone, with a warning.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Published release (app-vX.Y.Z)'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  aur:
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+      HAS_AUR_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY != '' }}
+    steps:
+      - if: env.HAS_AUR_KEY != 'true'
+        run: echo "::warning::AUR_SSH_PRIVATE_KEY is not set, so the AUR package was not updated."
+      - uses: actions/checkout@v5
+        if: env.HAS_AUR_KEY == 'true'
+        with:
+          ref: ${{ env.TAG }}
+      - name: write the PKGBUILD
+        if: env.HAS_AUR_KEY == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$TAG" --pattern '*.deb' --dir deb
+          mkdir out
+          bash packaging/aur/render.sh "${TAG#app-v}" deb/*.deb LICENSE.md > out/PKGBUILD
+          cat out/PKGBUILD
+      - uses: KSXGitHub/github-actions-deploy-aur@v4.2.0
+        if: env.HAS_AUR_KEY == 'true'
+        with:
+          pkgname: d-scribe-bin
+          pkgbuild: out/PKGBUILD
+          commit_username: NickMarcha
+          commit_email: NickMarcha@users.noreply.github.com
+          ssh_private_key: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          commit_message: Update to ${{ env.TAG }}
+          ssh_keyscan_types: rsa,ecdsa,ed25519

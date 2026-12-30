@@ -1329,6 +1329,7 @@ pub fn run() {
             forget_discord_account,
             get_channel_info_command,
             outside::open_outside,
+            outside::updated_by_package_manager,
             restart_app,
             auto_record::auto_record_skipped,
             start_recording,
