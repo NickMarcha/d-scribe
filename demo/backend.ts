@@ -11,6 +11,36 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const LIVE_ON = { on: true, starting: false, waiting: 0, behindMs: 0, error: null };
 const prompts: AiPrompt[] = DEFAULT_AI_PROMPTS.filter((p) => p.id !== "notes");
 
+/** Stands in for the system's own dialogs. Resolves with true for the first button. */
+function showDialog(title: string, message: string, ok: string, cancel?: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const dialog = document.createElement("dialog");
+    dialog.className = "demo-dialog";
+    const heading = document.createElement("h2");
+    heading.textContent = title;
+    const text = document.createElement("p");
+    text.textContent = message;
+    const buttons = document.createElement("div");
+    for (const label of cancel ? [cancel, ok] : [ok]) {
+      const button = document.createElement("button");
+      button.textContent = label;
+      button.className = label === ok ? "primary" : "";
+      button.addEventListener("click", () => dialog.close(label));
+      buttons.append(button);
+    }
+    dialog.append(heading, text, buttons);
+    dialog.addEventListener("close", () => {
+      dialog.remove();
+      resolve(dialog.returnValue === ok);
+    });
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+}
+
+/** For what a web page can't do. Resolves with null, which the app takes as cancelled. */
+const onlyInApp = (what: string) => showDialog("This is a demo", `In the app, this ${what}.`, "OK").then(() => null);
+
 /**
  * The tests' in-memory backend, with sample calls, that also finishes jobs by itself: a
  * transcription, a download, an AI prompt, and a recording of a call that goes on.
@@ -50,8 +80,12 @@ export class DemoBackend extends FakeBackend {
       open_settings_window: ({ section }: Args) => this.openSettings(section),
       open_outside: ({ target }: Args) => {
         if (/^https:/.test(target)) window.open(target, "_blank", "noopener");
+        else onlyInApp("opens the folder");
         return null;
       },
+      "plugin:dialog|ask": (a: Args) => showDialog(a.title, a.message, a.yesButtonLabel ?? "Yes", a.noButtonLabel ?? "No"),
+      "plugin:dialog|save": () => onlyInApp("asks where to save the file"),
+      "plugin:dialog|open": () => onlyInApp("lets you pick a recording"),
     });
   }
 
