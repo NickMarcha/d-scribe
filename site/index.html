@@ -42,7 +42,7 @@
     />
     <link rel="stylesheet" href="style.css" />
   </head>
-  <body>
+  <body id="top">
     <header>
       <div class="wrap">
         <a class="brand" href="./"><img src="img/icon.png" alt="" width="24" height="24" />d-scribe</a>
@@ -60,7 +60,7 @@
       <section class="hero">
         <div class="wrap">
           <h1>Notes from your Discord calls, with who said what</h1>
-          <p>
+          <p class="intro">
             d-scribe records your Discord calls on your own PC and turns them into a transcript you can read, search
             and summarize. Good for meetings, interviews, study groups and anything you'd rather not take notes on
             while talking.
@@ -86,13 +86,12 @@
               <a href="https://github.com/NickMarcha/d-scribe">GitHub</a>.
             </p>
           </div>
-          <div class="demo-caption">
-            <span class="demo-badge">Interactive demo</span>
-            <span class="muted">Made-up calls in a copy of the app. Open one, press Play, click a line, fix it under Edit, or transcribe the call with Sam.</span>
-          </div>
-          <div id="demo" class="demo" aria-label="Interactive demo of d-scribe">
-            <noscript><img class="shot" src="img/session.png" alt="A transcript in d-scribe, with speaker names and times" width="1824" height="1066" /></noscript>
-          </div>
+          <p class="demo-caption">
+            Try it here. This is the app itself, with made-up calls. Press Play, click a line to hear it, search every
+            call, or start a recording.
+          </p>
+          <iframe class="demo" src="demo/index.html" title="d-scribe with made-up calls" loading="lazy"></iframe>
+          <noscript><img class="shot" src="img/overview.png" alt="d-scribe with a call open: recordings on the left, the transcript in the middle, talk time on the right" width="2400" height="1360" /></noscript>
         </div>
       </section>
 
@@ -102,31 +101,46 @@
           <div class="features">
             <div>
               <h3>Knows who is talking</h3>
-              <p>Discord tells d-scribe who speaks when, so every line has a name, not "Speaker 2".</p>
+              <p>
+                Discord tells d-scribe who speaks when, so every line has a name and a profile picture, not "Speaker 2".
+                It also notes who joined and left.
+              </p>
             </div>
             <div>
               <h3>Transcribes on your PC</h3>
               <p>
-                Uses Whisper on your own computer, much faster with an NVIDIA graphics card. Calls that switch between
-                Norwegian and English work too.
+                Uses Whisper on your own computer, on an NVIDIA, AMD or Intel graphics card if you have one. Calls that
+                switch between Norwegian and English work too.
               </p>
             </div>
             <div>
-              <h3>Read, fix and search</h3>
+              <h3>Shows text during the call</h3>
               <p>
-                Click a line to hear it. Fix words and speakers, search a call, and export subtitles.
+                Lines can appear while people talk. That uses a smaller model, so you can transcribe again afterwards
+                for fewer mistakes.
               </p>
             </div>
             <div>
-              <h3>Summaries with your AI</h3>
-              <p>Send a transcript to the AI tool you already use, for a summary, action points or your own prompt.</p>
+              <h3>Searches every call</h3>
+              <p>Find a sentence across all your transcripts and jump to it. Filter by server, channel or person.</p>
+            </div>
+            <div>
+              <h3>Calls side by side</h3>
+              <p>
+                Open calls in tabs and split the window. Click a line to hear it, fix words and speakers, change the
+                speed, and export subtitles.
+              </p>
             </div>
             <div>
               <h3>Records by itself</h3>
               <p>
-                Optional: d-scribe sits in the tray and starts recording when you join a call with others, and stops
-                when you leave.
+                Optional: d-scribe sits in the tray, starts recording when you're in a call with others, and stops when
+                you leave. You choose which servers, channels and people it leaves out.
               </p>
+            </div>
+            <div>
+              <h3>Summaries with your AI</h3>
+              <p>Send a transcript to the AI tool you already use, for a summary, action items or your own prompt.</p>
             </div>
             <div>
               <h3>Your files, in plain folders</h3>
@@ -137,8 +151,8 @@
             </div>
           </div>
           <div class="pair">
-            <img src="img/overview.png" alt="The d-scribe recordings list: Discord calls grouped by day, with speakers and length" width="1800" height="1280" loading="lazy" />
-            <img src="img/settings.png" alt="d-scribe recording settings, with how much disk the recordings use" width="1800" height="1280" loading="lazy" />
+            <img src="img/search.png" alt="Searching every transcript in d-scribe: matching lines grouped by call" width="1800" height="1280" loading="lazy" />
+            <img src="img/settings.png" alt="d-scribe's Settings window, with automatic recording and how long recordings are kept" width="1800" height="1280" loading="lazy" />
           </div>
         </div>
       </section>
@@ -160,10 +174,11 @@
             <li>
               <strong>Install d-scribe.</strong>
               <p>
+                On Windows,
                 <a class="download-link" href="https://github.com/NickMarcha/d-scribe/releases/latest"
-                  >Download the installer</a
+                  >download the installer</a
                 >
-                and run it. It updates itself after that.
+                and run it. It updates itself after that. For Linux, pick a package <a href="#top">at the top</a>.
               </p>
             </li>
             <li>
@@ -175,15 +190,15 @@
             </li>
             <li>
               <strong>Join a call and record.</strong>
-              <p>Click Start recording, or turn on automatic recording. When the call ends, click Transcribe.</p>
+              <p>Click Start recording, or turn on Auto-record. When the call ends, open it and click Transcribe.</p>
             </li>
           </ol>
           <h3>Requirements</h3>
           <ul class="plain">
             <li>Windows 10 or 11, or 64-bit Linux with PipeWire (Ubuntu 22.04 or newer), and the Discord desktop app</li>
             <li>
-              An NVIDIA graphics card is recommended. Without one, transcribing works but takes much longer with the
-              most accurate models.
+              A graphics card is recommended: NVIDIA, or AMD and Intel with Vulkan. Without one, transcribing works but
+              takes much longer with the most accurate models.
             </li>
             <li>About 3 GB of disk for a large model, and about 230 MB per hour of recording</li>
           </ul>
@@ -223,6 +238,5 @@
     </footer>
 
     <script src="download.js"></script>
-    <script src="demo.js"></script>
   </body>
 </html>

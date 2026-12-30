@@ -1,10 +1,11 @@
 name: site
 
-# Publishes site/ to https://nickmarcha.github.io/d-scribe/
+# Publishes site/ to https://nickmarcha.github.io/d-scribe/, with the demo (demo/, the app itself on
+# a sample backend) built into site/demo. It runs on app changes too, so the demo shows the current app.
 on:
   push:
     branches: [release]
-    paths: [site/**, .github/workflows/pages.yml]
+    paths: [site/**, demo/**, src/**, package-lock.json, .github/workflows/pages.yml]
   workflow_dispatch:
 
 permissions:
@@ -24,6 +25,11 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: lts/*
+      - run: npm ci
+      - run: npm run demo
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
