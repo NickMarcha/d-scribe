@@ -8,7 +8,7 @@ d-scribe is an app for Windows and Linux that records your Discord calls and tur
 - **Need help, or tester access?** Join the [d-scribe Discord](https://discord.gg/WPvhz8x7SF).
 - **Want to build it or change the code?** See [Developing d-scribe](#developing-d-scribe).
 
-It's a personal project, so expect rough edges.
+It's a personal project, so expect rough edges. It's free, and if you'd like to give something back, you can [donate on Ko-fi](https://ko-fi.com/nickmarcha).
 
 ## What it does
 
