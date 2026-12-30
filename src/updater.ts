@@ -17,6 +17,8 @@ export interface UpdateState {
   /** The newer version, once one is found. */
   version: string | null;
   percent: number | null;
+  /** The package manager installs it (the AUR package), so d-scribe only says there is one. */
+  external?: boolean;
   /** Why the last check or install failed. */
   error: string | null;
 }
@@ -39,7 +41,8 @@ async function runCheck(quiet: boolean) {
   store.set({ ...before, phase: "checking", error: null });
   try {
     found = await check();
-    store.set({ phase: found ? "idle" : "latest", version: found?.version ?? null, percent: null, error: null });
+    const external = found !== null && (await invoke<boolean>("updated_by_package_manager"));
+    store.set({ phase: found ? "idle" : "latest", version: found?.version ?? null, percent: null, external, error: null });
   } catch (e) {
     console.error("Update check failed:", e);
     store.set(quiet ? before : { ...before, phase: "idle", error: `Update check failed: ${e}` });
@@ -47,7 +50,7 @@ async function runCheck(quiet: boolean) {
 }
 
 async function install() {
-  if (busy() || !found) return;
+  if (busy() || !found || store.get().external) return;
   const update = found;
   const idle: UpdateState = { phase: "idle", version: update.version, percent: null, error: null };
   // Installing closes d-scribe, which would cut the recording off.

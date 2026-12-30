@@ -25,9 +25,9 @@ export function UpdateNotice() {
       {state.error ? (
         <span className="update-notice--error">{state.error}</span>
       ) : (
-        <span>Version {state.version} is available</span>
+        <span>Version {state.version} is available{state.external && "."}</span>
       )}
-      <InstallButton />
+      {state.external ? <span>Update it with your package manager.</span> : <InstallButton />}
     </div>
   );
 }
@@ -52,7 +52,7 @@ export function UpdateCheck() {
       {state.version && state.phase === "idle" && (
         <>
           <span>Version {state.version} is available.</span>
-          <InstallButton />
+          {state.external ? <span>Update it with your package manager.</span> : <InstallButton />}
         </>
       )}
       {state.error && <span className="update-check--error">{state.error}</span>}
