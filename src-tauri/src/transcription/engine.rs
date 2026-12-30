@@ -323,6 +323,16 @@ mod tests {
         assert_eq!(speech_text(&body), "See if it works. Say [hello] there.");
     }
 
+    #[test]
+    fn a_word_split_between_segments_stays_one_word() {
+        let body = serde_json::json!({ "segments": [
+            { "text": " Kollet skildrer situas", "no_speech_prob": 0.1, "avg_logprob": -0.3 },
+            { "text": "jonen", "no_speech_prob": 0.1, "avg_logprob": -0.3 },
+            { "text": " og stemningen.", "no_speech_prob": 0.1, "avg_logprob": -0.3 }
+        ] });
+        assert_eq!(speech_text(&body), "Kollet skildrer situasjonen og stemningen.");
+    }
+
     use super::*;
 
     thread_local! {
@@ -923,7 +933,8 @@ fn speech_text(body: &serde_json::Value) -> String {
             .collect(),
         None => vec![body["text"].as_str().unwrap_or_default()],
     };
-    let mut text = parts.join(" ");
+    // A word brings its own leading space, and a segment can end in the middle of a word.
+    let mut text = parts.concat();
     while let Some(start) = text.find("<|") {
         match text[start..].find("|>") {
             Some(end) => text.replace_range(start..start + end + 2, " "),
