@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
 import { listen } from "@tauri-apps/api/event";
 import { WindowButtons } from "../components/TopBar";
+import { openOutside } from "../openOutside";
 import { UpdateCheck } from "../components/UpdateNotice";
 import { formatSize } from "../components/RecordingsOverview";
 import { listenForInstalledChanges, mirrorJobs, refreshInstalledModels } from "../installed";
@@ -32,6 +33,8 @@ const SECTIONS: { id: SettingsSection; title: string }[] = [
   { id: "ai", title: "AI" },
   { id: "about", title: "About" },
 ];
+
+const DONATE_URL = "https://ko-fi.com/nickmarcha";
 
 type Usage = { recordingCount: number; recordings: number; unsaved: number; models: number; engines: number };
 
@@ -179,6 +182,13 @@ function About() {
       </p>
       <p>
         Log file: <code>{info.log}</code>
+      </p>
+      <p>
+        d-scribe is free. If you'd like to support it, you can{" "}
+        <button type="button" className="link-button" onClick={() => openOutside(DONATE_URL)}>
+          donate on Ko-fi
+        </button>
+        .
       </p>
     </div>
   );
