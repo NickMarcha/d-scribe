@@ -20,6 +20,7 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src"],
+  "include": ["src", "demo"],
+  "exclude": ["demo/vite.config.ts"],
   "references": [{ "path": "./tsconfig.node.json" }]
 }

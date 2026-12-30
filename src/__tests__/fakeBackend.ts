@@ -342,7 +342,7 @@ export class FakeBackend {
 
   // ---- IPC ----------------------------------------------------------------------------------
 
-  private invoke(cmd: string, args: Args): unknown {
+  invoke(cmd: string, args: Args): unknown {
     this.calls.push({ cmd, args: clone(args) });
     if (this.handlers[cmd]) return this.handlers[cmd](args);
     if (this.controlled.has(cmd)) return this.defer(cmd, args);

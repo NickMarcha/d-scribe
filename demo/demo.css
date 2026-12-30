@@ -1,0 +1,60 @@
+/* The Settings window, on top of the main one. */
+.demo-settings {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--overlay);
+}
+
+.demo-settings iframe {
+  width: min(860px, 100%);
+  height: min(620px, 100%);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+}
+
+/* In place of the system's dialogs. */
+.demo-dialog {
+  width: min(440px, calc(100% - 32px));
+  padding: 20px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+}
+
+.demo-dialog::backdrop {
+  background: var(--overlay);
+}
+
+.demo-dialog p {
+  margin: 0 0 16px;
+  white-space: pre-line;
+}
+
+.demo-dialog div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* On a phone the app is narrower than its window can get: keep what fits. */
+@media (max-width: 700px) {
+  .app-toolbar .switch,
+  .app-toolbar .window-buttons,
+  .playback-skip,
+  .playback-volume,
+  .player-title {
+    display: none !important;
+  }
+
+  .demo-settings {
+    padding: 8px;
+  }
+}

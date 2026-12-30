@@ -59,10 +59,10 @@ d-scribe asks Discord for the `rpc` and `identify` scopes.
 
 ### 4. Record and read
 
-1. Join a voice channel or call, and click **Start recording** (or **Start live recording** to see text during the call). Or turn on **Record automatically** in Settings > **Recording**.
-2. Click **Stop recording** when you're done. The call appears in the list.
+1. Join a voice channel or call, and click **Start recording**. Turn on **Auto-transcribe** at the top to see text during the call, and **Auto-record** to start recording by itself.
+2. Click **Stop** when you're done. The call appears in the list on the left.
 3. Open it, pick the language and click **Transcribe**. Progress shows at the bottom of the window.
-4. **Read** shows the transcript: click a line to play from there, and search with Previous/Next. **Edit** fixes words and speakers. **Stats** and **AI** are next to them.
+4. **Read** shows the transcript: click a line to play from there, and search with Previous/Next. **Edit** fixes words and speakers. **Speakers**, **Stats** and **AI** are in the panel on the right. **Search** above the list looks through every call.
 5. Click **Save** to keep the call until you delete it. **More** has rename, show in folder, subtitle export and delete.
 
 **Summaries (optional).** Settings > **AI** runs a command-line AI tool you already have on the transcript, by default [Claude Code](https://claude.com/claude-code) (`claude -p` with tools turned off). `ollama run llama3.1`, `llm` or `gemini` work too. The prompts are editable.
@@ -119,6 +119,7 @@ d-scribe/
 │   ├── session/           # Recording, segments, merge buffer
 │   ├── project.rs         # Recording folders: save, load, purge, delete
 │   └── transcription/     # Segment extraction, whisper.cpp engine and server
+├── demo/                  # The website's demo: the app on sample calls
 └── site/                  # Website (GitHub Pages)
 ```
 
