@@ -17,6 +17,7 @@ export interface Segment {
   end_ms: number;
   user_id: string;
   speaker_name: string | null;
+  unsure?: boolean;
 }
 
 export interface SessionState {
@@ -47,6 +48,7 @@ export interface SegmentText {
   start_ms: number;
   end_ms: number;
   text: string;
+  unsure?: boolean;
 }
 
 export interface EngineStatus {
@@ -227,6 +229,7 @@ export class FakeBackend {
         const i = state.segments.findIndex((s) => s.start_ms === t.start_ms && s.end_ms === t.end_ms);
         if (i >= 0) {
           state.transcript_texts[i] = t.text;
+          state.segments[i].unsure = t.unsure || undefined;
           placed.push(t);
         }
       }

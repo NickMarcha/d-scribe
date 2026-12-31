@@ -197,6 +197,14 @@
   box-shadow: 0 0 0 2px var(--warning);
 }
 
+/* Not selectable, so it doesn't end up in copied text. */
+.reader-unsure {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  user-select: none;
+}
+
 /* Editor */
 
 .editor-row {

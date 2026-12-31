@@ -6,6 +6,7 @@ export interface Segment {
   end_ms: number;
   user_id: string;
   speaker_name: string | null;
+  unsure?: boolean;
 }
 
 export interface TranscriptData {
@@ -27,10 +28,12 @@ function padTexts(texts: string[], length: number): string[] {
   return out;
 }
 
+/** Typing in a turn also takes off its "may be wrong" mark: you've checked it. */
 export function setText(data: TranscriptData, i: number, text: string): TranscriptData {
   const texts = padTexts(data.texts, data.segments.length);
   texts[i] = text;
-  return { ...data, texts };
+  const segments = data.segments.map((s, j) => (j === i && s.unsure ? { ...s, unsure: undefined } : s));
+  return { segments, texts };
 }
 
 export function setSpeaker(data: TranscriptData, i: number, userId: string, name: string | null): TranscriptData {
@@ -51,7 +54,7 @@ export function mergeWithNext(data: TranscriptData, i: number): TranscriptData {
   if (i < 0 || i >= data.segments.length - 1) return data;
   const a = data.segments[i];
   const b = data.segments[i + 1];
-  const merged: Segment = { ...a, start_ms: Math.min(a.start_ms, b.start_ms), end_ms: Math.max(a.end_ms, b.end_ms) };
+  const merged: Segment = { ...a, start_ms: Math.min(a.start_ms, b.start_ms), end_ms: Math.max(a.end_ms, b.end_ms), unsure: a.unsure || b.unsure || undefined };
   const mergeArr = (arr: string[]) => {
     const out = padTexts(arr, data.segments.length);
     out.splice(i, 2, joinText(out[i], out[i + 1]));

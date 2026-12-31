@@ -338,6 +338,15 @@ export function highlight(text: string, query: string, current = false): ReactNo
   return parts;
 }
 
+/** After a text the model wasn't sure of. Not part of the text: left out of copies and exports. */
+export function MaybeWrong() {
+  return (
+    <span className="reader-unsure" title="The model wasn't sure of these words">
+      may be wrong{" "}
+    </span>
+  );
+}
+
 /** In the grouped view, a pause longer than this starts a new paragraph. */
 const PARAGRAPH_GAP_MS = 20_000;
 
@@ -414,6 +423,7 @@ function Reader({
         title={`${formatMs(seg.start_ms)} to ${formatMs(seg.end_ms)}`}
       >
         {text ? highlight(text, query, i === currentMatch) : `${formatMs(seg.end_ms - seg.start_ms)} of speech`}{" "}
+        {text && seg.unsure && <MaybeWrong />}
       </span>
     );
   };
@@ -561,6 +571,7 @@ function Editor(props: TranscriptProps & { setRowRef: (i: number) => (el: HTMLEl
               <button className="editor-time" onClick={() => props.onSeek(i)} title="Play from here">
                 {formatMs(seg.start_ms)}
               </button>
+              {seg.unsure && text.trim() && <MaybeWrong />}
               <select
                 className="editor-speaker"
                 value={seg.user_id}

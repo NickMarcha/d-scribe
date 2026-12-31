@@ -570,12 +570,15 @@ fn stop_and_save(app: &tauri::AppHandle) -> Result<Option<StoppedRecording>, Str
     }) else {
         return Ok(None);
     };
-    let text = |seg: &SessionSegment| live.texts.get(&(seg.start_ms, seg.end_ms));
-    state.transcript_texts = state.segments.iter().map(|seg| text(seg).cloned().unwrap_or_default()).collect();
+    let heard = |seg: &SessionSegment| live.texts.get(&(seg.start_ms, seg.end_ms));
+    state.transcript_texts = state.segments.iter().map(|seg| heard(seg).map(|h| h.text.clone()).unwrap_or_default()).collect();
+    for seg in &mut state.segments {
+        seg.unsure = heard(seg).is_some_and(|h| h.unsure);
+    }
     let missing = state
         .segments
         .iter()
-        .filter(|seg| text(seg).is_none())
+        .filter(|seg| heard(seg).is_none())
         .map(|seg| SegmentKey { start_ms: seg.start_ms, end_ms: seg.end_ms })
         .collect();
     let after = (setting_json(app, "transcribe_after_recording").as_bool().unwrap_or(false)
@@ -1116,7 +1119,7 @@ async fn transcribe_turns(
         )
         .await;
         match result {
-            Ok(text) => batch.push(SegmentText { start_ms: seg.start_ms, end_ms: seg.end_ms, text }),
+            Ok(Heard { text, unsure }) => batch.push(SegmentText { start_ms: seg.start_ms, end_ms: seg.end_ms, text, unsure }),
             // Keep what was done before it.
             Err(e) => {
                 failed = Some(e);
@@ -1134,6 +1137,20 @@ async fn transcribe_turns(
     }
 }
 
+/// What was heard in one turn.
+#[derive(Debug, Clone, Default)]
+struct Heard {
+    text: String,
+    /// The text may be wrong.
+    unsure: bool,
+}
+
+impl From<transcription::Inference> for Heard {
+    fn from(r: transcription::Inference) -> Self {
+        Self { text: r.text, unsure: r.unsure }
+    }
+}
+
 /// Text for one segment: empty for short or silent ones (whisper invents text there), an
 /// error note if whisper fails on it.
 async fn transcribe_one(
@@ -1144,31 +1161,32 @@ async fn transcribe_one(
     remote: Option<&RemoteTranscriptionConfig>,
     main: Option<&WhisperServer>,
     english: Option<&WhisperServer>,
-) -> Result<String, String> {
+) -> Result<Heard, String> {
     if seg.end_ms < seg.start_ms + MIN_SEGMENT_MS {
-        return Ok(String::new());
+        return Ok(Heard::default());
     }
     let (level, samples) = extract_segment(std::path::Path::new(source), segment_path, seg.start_ms, seg.end_ms)?;
     if samples < (MIN_SEGMENT_MS * 16) as usize || level < SILENCE_RMS {
         let _ = std::fs::remove_file(segment_path);
-        return Ok(String::new());
+        return Ok(Heard::default());
     }
     let result = match (remote, main) {
-        (Some(config), _) => transcribe_via_api(config, segment_path).await,
+        // Remote models don't say how sure they are.
+        (Some(config), _) => transcribe_via_api(config, segment_path).await.map(|text| Heard { text, unsure: false }),
         (None, Some(main)) => match english {
             Some(en) => match en.transcribe(segment_path, "auto").await {
-                Ok(r) if r.english_prob >= ENGLISH_THRESHOLD => Ok(r.text),
-                Ok(_) => main.transcribe(segment_path, language).await.map(|r| r.text),
+                Ok(r) if r.english_prob >= ENGLISH_THRESHOLD => Ok(r.into()),
+                Ok(_) => main.transcribe(segment_path, language).await.map(Heard::from),
                 Err(e) => Err(e),
             },
-            None => main.transcribe(segment_path, language).await.map(|r| r.text),
+            None => main.transcribe(segment_path, language).await.map(Heard::from),
         },
         (None, None) => Err("No model".into()),
     };
     let _ = std::fs::remove_file(segment_path);
     Ok(result.unwrap_or_else(|e| {
         warn!("[transcribe] {}..{} ms: {}", seg.start_ms, seg.end_ms, e);
-        format!("[Transcription error: {}]", e)
+        Heard { text: format!("[Transcription error: {}]", e), unsure: false }
     }))
 }
 

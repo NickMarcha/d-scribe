@@ -12,6 +12,9 @@ pub struct SessionSegment {
     pub end_ms: u64,
     pub user_id: String,
     pub speaker_name: Option<String>,
+    /// The model wasn't sure of this turn's text, so it may be wrong.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unsure: bool,
 }
 
 /// Someone's mute and deafen state in Discord, from their voice state.
@@ -322,6 +325,7 @@ fn flush_pending(session: &mut ActiveSession, user_id: &str) {
             end_ms: pending.stop_ms,
             user_id: pending.user_id,
             speaker_name,
+            unsure: false,
         };
         session.segments.push(seg);
     }
@@ -362,6 +366,7 @@ pub fn record_speaking_event(is_start: bool, user_id: String) {
                         end_ms: pending.stop_ms,
                         user_id: pending.user_id.clone(),
                         speaker_name,
+                        unsure: false,
                     });
                     session.open_segments.insert(user_id.clone(), elapsed);
                 }
@@ -417,6 +422,7 @@ pub fn stop_session(audio_paths: SessionAudioPaths) -> Option<SessionState> {
                 end_ms: elapsed,
                 user_id,
                 speaker_name,
+                unsure: false,
             });
         }
 

@@ -71,6 +71,9 @@ pub struct SegmentText {
     pub start_ms: u64,
     pub end_ms: u64,
     pub text: String,
+    /// The text may be wrong (see `SessionSegment::unsure`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unsure: bool,
 }
 
 /// Puts transcribed texts on the segments with the same start and end time. Segments split,
@@ -83,6 +86,7 @@ pub fn place_texts(path: &Path, texts: &[SegmentText]) -> Result<Vec<SegmentText
         for t in texts {
             if let Some(i) = s.segments.iter().position(|seg| seg.start_ms == t.start_ms && seg.end_ms == t.end_ms) {
                 s.transcript_texts[i] = t.text.clone();
+                s.segments[i].unsure = t.unsure;
                 placed.push(t.clone());
             }
         }
@@ -503,6 +507,7 @@ mod tests {
                 end_ms,
                 user_id: "u".into(),
                 speaker_name: None,
+                unsure: false,
             })
             .collect();
         s.transcript_texts = vec![String::new(); segments.len()];
@@ -516,7 +521,7 @@ mod tests {
     }
 
     fn text(start_ms: u64, end_ms: u64, text: &str) -> SegmentText {
-        SegmentText { start_ms, end_ms, text: text.into() }
+        SegmentText { start_ms, end_ms, text: text.into(), unsure: false }
     }
 
     #[test]
@@ -533,6 +538,18 @@ mod tests {
         let state = load_project(&path).unwrap();
         assert_eq!(state.transcript_texts, vec!["".to_string(), "kept".to_string()]);
         assert!(read_project_file(&path).unwrap().saved);
+    }
+
+    #[test]
+    fn a_new_text_sets_and_clears_the_unsure_mark() {
+        let path = temp_project();
+        save_project(&path, &state_with(&[(0, 1000), (2000, 3000)])).unwrap();
+        let unsure = || load_project(&path).unwrap().segments.iter().map(|s| s.unsure).collect::<Vec<_>>();
+
+        place_texts(&path, &[SegmentText { unsure: true, ..text(0, 1000, "mumble") }]).unwrap();
+        assert_eq!(unsure(), [true, false]);
+        place_texts(&path, &[text(0, 1000, "clear")]).unwrap();
+        assert_eq!(unsure(), [false, false]);
     }
 
     #[test]

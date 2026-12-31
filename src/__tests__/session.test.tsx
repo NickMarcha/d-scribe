@@ -1,6 +1,7 @@
 // Long jobs started from an open recording (transcription, re-transcription, AI prompts) must
 // land on the recording they were started on, whatever the user does in the meantime.
 
+import { fireEvent } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import {
   defaultBackend,
@@ -132,6 +133,23 @@ describe("transcription", () => {
       expect(state.segments).toEqual(c.segments);
       expect(state.transcript_texts.some((t) => NEW_TEXTS.includes(t))).toBe(false);
     }
+  });
+
+  it("marks a text the model wasn't sure of until you correct it, and Undo brings the mark back", async () => {
+    const { backend, user, call } = await startTranscribingA();
+    const texts = textsFor(recordingA().segments, NEW_TEXTS);
+    texts[1].unsure = true;
+    await act(async () => backend.completeTranscription(call, texts));
+    expect(await screen.findAllByText("may be wrong")).toHaveLength(1);
+
+    await showTranscriptTab(user, "Edit");
+    expect(screen.getAllByText("may be wrong")).toHaveLength(1);
+    fireEvent.change(screen.getByDisplayValue(NEW_TEXTS[1]), { target: { value: "Bob really replied." } });
+    expect(screen.queryByText("may be wrong")).not.toBeInTheDocument();
+    await waitFor(() => expect(backend.project(PATH_A)?.segments[1].unsure).toBeUndefined(), { timeout: 3000 });
+
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(screen.getAllByText("may be wrong")).toHaveLength(1);
   });
 
   it("no second whisper run while a full transcription is running", async () => {

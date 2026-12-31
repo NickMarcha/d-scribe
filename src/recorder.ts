@@ -5,7 +5,7 @@ import { createStore } from "./store";
 import { getSetting } from "./settingsStore";
 import { setStatus } from "./status";
 import { transcriptionBlocker, type Blocker } from "./blockers";
-import { DEFAULT_LANGUAGE_SLOTS, liveModelOf, type LanguageSlot, type SessionSegment, type SessionState } from "./types";
+import { DEFAULT_LANGUAGE_SLOTS, liveModelOf, type LanguageSlot, type SegmentText, type SessionSegment, type SessionState } from "./types";
 
 /** Transcribing while recording (the backend's `LiveState`). */
 export interface LiveState {
@@ -27,6 +27,8 @@ export interface RecorderState {
   segments: SessionSegment[];
   /** Live texts by "start-end". */
   texts: Record<string, string>;
+  /** Live texts that may be wrong, by the same key. */
+  unsure: Record<string, boolean>;
   live: LiveState;
   /** The language transcribed in while recording. */
   slot: LanguageSlot | null;
@@ -49,7 +51,7 @@ export interface Place {
 }
 
 const OFF: LiveState = { on: false, starting: false, waiting: 0, behindMs: 0, error: null };
-const IDLE: RecorderState = { recording: false, startedBy: null, segments: [], texts: {}, live: OFF, slot: null, startedAt: 0, place: null, micSilenced: false };
+const IDLE: RecorderState = { recording: false, startedBy: null, segments: [], texts: {}, unsure: {}, live: OFF, slot: null, startedAt: 0, place: null, micSilenced: false };
 
 const recorder = createStore<RecorderState>(IDLE);
 export const useRecorder = recorder.use;
@@ -183,9 +185,14 @@ export function useRecorderEvents() {
         if (!recorder.get().recording) return;
         recorder.set((s) => ({ ...s, segments: [...s.segments, e.payload] }));
       }),
-      listen<{ start_ms: number; end_ms: number; text: string }>("transcript-segment", (e) => {
+      listen<SegmentText>("transcript-segment", (e) => {
         if (!recorder.get().recording) return;
-        recorder.set((s) => ({ ...s, texts: { ...s.texts, [textKey(e.payload)]: e.payload.text } }));
+        const key = textKey(e.payload);
+        recorder.set((s) => ({
+          ...s,
+          texts: { ...s.texts, [key]: e.payload.text },
+          unsure: { ...s.unsure, [key]: e.payload.unsure ?? false },
+        }));
       }),
       listen<LiveState>("live-transcription-state", (e) => {
         if (!recorder.get().recording) return;

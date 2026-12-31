@@ -5,6 +5,8 @@ export interface SessionSegment {
   end_ms: number;
   user_id: string;
   speaker_name: string | null;
+  /** The model wasn't sure of this turn's text, so it may be wrong. */
+  unsure?: boolean;
 }
 
 /** Someone in a call as Discord described them then. */
@@ -60,6 +62,7 @@ export interface SegmentText {
   start_ms: number;
   end_ms: number;
   text: string;
+  unsure?: boolean;
 }
 
 export interface LanguageSlot {

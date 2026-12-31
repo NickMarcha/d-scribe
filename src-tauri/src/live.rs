@@ -8,7 +8,7 @@
 
 use crate::session::{elapsed_ms, finished_segments, SessionSegment};
 use crate::transcription::{RemoteTranscriptionConfig, WhisperServer};
-use crate::{ensure_engine, resolve_model, transcribe_one, ModelChoice};
+use crate::{ensure_engine, resolve_model, transcribe_one, Heard, ModelChoice};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -44,7 +44,7 @@ type Key = (u64, u64);
 
 struct Current {
     tracks: Arc<Tracks>,
-    texts: Arc<Mutex<HashMap<Key, String>>>,
+    texts: Arc<Mutex<HashMap<Key, Heard>>>,
     /// Set to stop the running follower.
     follower: Option<Arc<AtomicBool>>,
     /// The model last switched on, and its language.
@@ -93,7 +93,7 @@ pub fn recording_started(app: &tauri::AppHandle, tracks: Tracks) {
 
 /// What live transcription made of a recording that just stopped.
 pub struct Outcome {
-    pub texts: HashMap<Key, String>,
+    pub texts: HashMap<Key, Heard>,
     /// Transcription was on when the recording stopped, so the rest should be finished.
     pub was_on: bool,
     /// The model it used, if it was ever on, and its language.
@@ -151,7 +151,7 @@ pub fn set(app: &tauri::AppHandle, on: bool, model_id: &str, language: Option<St
 struct Follower {
     app: tauri::AppHandle,
     tracks: Arc<Tracks>,
-    texts: Arc<Mutex<HashMap<Key, String>>>,
+    texts: Arc<Mutex<HashMap<Key, Heard>>>,
     language: String,
     stop: Arc<AtomicBool>,
 }
@@ -201,7 +201,7 @@ impl Follower {
             } else {
                 &self.tracks.others
             };
-            let text = match transcribe_one(
+            let heard = match transcribe_one(
                 &seg,
                 &source.to_string_lossy(),
                 &segment_path,
@@ -212,19 +212,19 @@ impl Follower {
             )
             .await
             {
-                Ok(t) => t,
+                Ok(h) => h,
                 Err(e) => {
                     log::warn!("[live] {}..{} ms: {}", seg.start_ms, seg.end_ms, e);
-                    String::new()
+                    Heard::default()
                 }
             };
             if self.stopped() {
                 break;
             }
-            self.texts.lock().unwrap().insert(key(&seg), text.clone());
+            self.texts.lock().unwrap().insert(key(&seg), heard.clone());
             let _ = self.app.emit(
                 "transcript-segment",
-                serde_json::json!({ "start_ms": seg.start_ms, "end_ms": seg.end_ms, "user_id": seg.user_id, "text": text }),
+                serde_json::json!({ "start_ms": seg.start_ms, "end_ms": seg.end_ms, "user_id": seg.user_id, "text": heard.text, "unsure": heard.unsure }),
             );
         }
         // Dropping the server stops it.
@@ -261,7 +261,7 @@ struct Next {
 
 /// Picks the oldest segment without text whose audio is on disk (`flushed` samples of
 /// [others, mic]; your own segments are on the mic track).
-fn pick(segments: &[SessionSegment], texts: &HashMap<Key, String>, flushed: [u64; 2], self_id: Option<&str>, now_ms: u64) -> Next {
+fn pick(segments: &[SessionSegment], texts: &HashMap<Key, Heard>, flushed: [u64; 2], self_id: Option<&str>, now_ms: u64) -> Next {
     let mut waiting: Vec<&SessionSegment> = segments.iter().filter(|s| !texts.contains_key(&key(s))).collect();
     waiting.sort_by_key(|s| s.start_ms);
     Next {
@@ -279,7 +279,7 @@ mod tests {
     use super::*;
 
     fn seg(start_ms: u64, end_ms: u64, user: &str) -> SessionSegment {
-        SessionSegment { start_ms, end_ms, user_id: user.into(), speaker_name: None }
+        SessionSegment { start_ms, end_ms, user_id: user.into(), speaker_name: None, unsure: false }
     }
 
     #[test]
@@ -294,8 +294,8 @@ mod tests {
         // Your own turn isn't on disk yet, so the others' oldest one goes first.
         assert_eq!(next.ready.unwrap().start_ms, 3000);
 
-        texts.insert((3000, 4000), "done".to_string());
-        texts.insert((5000, 6000), String::new()); // silent: done, with no text
+        texts.insert((3000, 4000), Heard { text: "done".into(), unsure: false });
+        texts.insert((5000, 6000), Heard::default()); // silent: done, with no text
         let next = pick(&segments, &texts, flushed, Some("me"), 10_000);
         assert_eq!(next.waiting, 1);
         assert!(next.ready.is_none());

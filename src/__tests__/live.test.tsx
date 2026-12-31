@@ -32,6 +32,14 @@ describe("transcribe while recording", () => {
       backend.emit("transcript-segment", { start_ms: 0, end_ms: 3000, user_id: "u5", text: "Hello there." });
     });
     expect(await screen.findByText("Hello there.")).toBeInTheDocument();
+    expect(screen.queryByText("may be wrong")).not.toBeInTheDocument();
+
+    // One the model wasn't sure of says so.
+    await act(async () => {
+      backend.emit("recording-segment", { start_ms: 3200, end_ms: 3900, user_id: "u5", speaker_name: "Erin" });
+      backend.emit("transcript-segment", { start_ms: 3200, end_ms: 3900, user_id: "u5", text: "We ate boats.", unsure: true });
+    });
+    expect(await screen.findByText("may be wrong")).toBeInTheDocument();
 
     // A turn too short or quiet to transcribe comes back empty: it's done, not waiting.
     await act(async () => {

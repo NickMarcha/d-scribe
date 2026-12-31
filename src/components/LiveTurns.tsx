@@ -1,5 +1,5 @@
 import { formatMs, groupBlocks } from "./transcriptOps";
-import { TurnBlocks } from "./Transcript";
+import { MaybeWrong, TurnBlocks } from "./Transcript";
 import type { SessionSegment } from "../types";
 import { useNames } from "../people";
 import "./Transcript.css";
@@ -8,11 +8,14 @@ import "./Transcript.css";
 export function LiveTurns({
   segments,
   textOf,
+  unsure,
   transcribing,
 }: {
   segments: SessionSegment[];
   /** The turn's text; "" when transcription heard no words, undefined while it hasn't got there. */
   textOf: (seg: SessionSegment) => string | undefined;
+  /** The turn's text may be wrong. */
+  unsure: (seg: SessionSegment) => boolean | undefined;
   /** Transcription is on, so a turn without text is still waiting for it. */
   transcribing: boolean;
 }) {
@@ -26,7 +29,13 @@ export function LiveTurns({
         line={(i) => {
           const seg = segments[i];
           const text = textOf(seg);
-          if (text?.trim()) return text.trim();
+          if (text?.trim()) {
+            return (
+              <>
+                {text.trim()} {unsure(seg) && <MaybeWrong />}
+              </>
+            );
+          }
           const waiting = transcribing && text === undefined;
           return (
             <span className="reader-seg empty">

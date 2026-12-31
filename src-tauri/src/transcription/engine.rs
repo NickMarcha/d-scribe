@@ -554,6 +554,24 @@ mod tests {
     }
 
     #[test]
+    fn low_word_probabilities_mark_a_text_as_unsure() {
+        use serde_json::json;
+        let heard = |text: &str, probs: &[f64]| {
+            let mut words: Vec<_> = probs.iter().map(|p| json!({ "word": " word", "probability": p })).collect();
+            words.push(json!({ "word": ".", "probability": 0.01 })); // punctuation doesn't count
+            let seg = json!({ "text": text, "no_speech_prob": 0.01, "avg_logprob": -0.2, "words": words });
+            inference(&json!({ "segments": [seg] }), "en").unwrap().unsure
+        };
+        assert!(heard(" We ate boats.", &[0.9, 0.4, 0.3]));
+        assert!(!heard(" We ate both.", &[0.9, 0.8, 0.7]));
+        assert!(!heard(" Oh yeah.", &[0.3, 0.3]), "too short to tell");
+        assert!(!heard(" No word list here.", &[]));
+
+        assert!(tells_unsure(Path::new("models/ggml-large-v3.bin")));
+        assert!(!tells_unsure(Path::new("models/nb-whisper-large.bin")));
+    }
+
+    #[test]
     fn a_chosen_engine_that_is_missing_is_an_error() {
         let root = temp_dir();
         install(&root, EngineKind::Cpu);
@@ -788,7 +806,15 @@ pub struct Inference {
     /// Probability that the audio is English, from whisper's language detection.
     /// Only meaningful when transcribed with language "auto".
     pub english_prob: f32,
+    /// The model gave its words a low probability, so the text may be wrong.
+    pub unsure: bool,
 }
+
+/// Below this average word probability a text is marked as maybe wrong. Measured with large-v3 on
+/// 200 noisy clips: 17 marked, 14 of them at least half wrong and none fully right.
+const UNSURE_BELOW: f64 = 0.65;
+/// Shorter texts get low probabilities even when they're right ("Yeah.").
+const UNSURE_MIN_WORDS: usize = 3;
 
 /// Every whisper-server started, for `stop_servers`.
 static SERVERS: Mutex<Vec<Weak<Mutex<Child>>>> = Mutex::new(Vec::new());
@@ -811,6 +837,9 @@ pub struct WhisperServer {
     child: Arc<Mutex<Child>>,
     base_url: String,
     client: reqwest::Client,
+    /// Its word probabilities say something about mistakes. NB-Whisper's don't (measured: no
+    /// better than chance).
+    tells_unsure: bool,
 }
 
 impl WhisperServer {
@@ -841,6 +870,7 @@ impl WhisperServer {
             child,
             base_url: format!("http://127.0.0.1:{}", port),
             client: reqwest::Client::new(),
+            tells_unsure: tells_unsure(model),
         };
 
         // Loading a large model can take a while on CPU.
@@ -892,7 +922,9 @@ impl WhisperServer {
         if !status.is_success() || body.get("error").is_some() {
             return Err(format!("whisper-server: {}", body));
         }
-        inference(&body, language)
+        let mut heard = inference(&body, language)?;
+        heard.unsure &= self.tells_unsure;
+        Ok(heard)
     }
 }
 
@@ -913,22 +945,45 @@ fn inference(body: &serde_json::Value, language: &str) -> Result<Inference, Stri
     } else {
         0.0
     };
-    Ok(Inference { text: speech_text(body), english_prob })
+    let text = speech_text(body);
+    let unsure = text.split_whitespace().count() >= UNSURE_MIN_WORDS
+        && word_probability(segments).is_some_and(|p| p < UNSURE_BELOW);
+    Ok(Inference { text, english_prob, unsure })
 }
 
-/// Text of the parts whisper thinks are speech. Uses whisper's own rule for dropping a
-/// segment (no-speech probability > 0.6 with average log probability < -1) and removes special
+fn tells_unsure(model: &Path) -> bool {
+    !model.file_name().is_some_and(|n| n.to_string_lossy().starts_with("nb-whisper"))
+}
+
+/// Average probability of the words, punctuation left out. None when the engine doesn't send any.
+fn word_probability(segments: &[serde_json::Value]) -> Option<f64> {
+    let probs: Vec<f64> = segments
+        .iter()
+        .filter(|s| is_speech(s))
+        .filter_map(|s| s["words"].as_array())
+        .flatten()
+        .filter(|w| w["word"].as_str().is_some_and(|w| w.chars().any(char::is_alphanumeric)))
+        .filter_map(|w| w["probability"].as_f64())
+        .collect();
+    (!probs.is_empty()).then(|| probs.iter().sum::<f64>() / probs.len() as f64)
+}
+
+/// Whisper's own rule for dropping a segment: no-speech probability > 0.6 with average log
+/// probability < -1.
+fn is_speech(segment: &serde_json::Value) -> bool {
+    let no_speech = segment["no_speech_prob"].as_f64().unwrap_or(0.0);
+    let logprob = segment["avg_logprob"].as_f64().unwrap_or(0.0);
+    !(no_speech > 0.6 && logprob < -1.0)
+}
+
+/// Text of the parts whisper thinks are speech (`is_speech`), without special
 /// tokens such as NB-Whisper's `<|nocaptions|>` and whisper.cpp's markers for no speech, such as
 /// `[BLANK_AUDIO]` (square brackets around capitals).
 fn speech_text(body: &serde_json::Value) -> String {
     let parts: Vec<&str> = match body["segments"].as_array() {
         Some(segs) => segs
             .iter()
-            .filter(|s| {
-                let no_speech = s["no_speech_prob"].as_f64().unwrap_or(0.0);
-                let logprob = s["avg_logprob"].as_f64().unwrap_or(0.0);
-                !(no_speech > 0.6 && logprob < -1.0)
-            })
+            .filter(|s| is_speech(s))
             .filter_map(|s| s["text"].as_str())
             .collect(),
         None => vec![body["text"].as_str().unwrap_or_default()],

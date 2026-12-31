@@ -166,11 +166,14 @@ export async function change(path: string, fn: (state: SessionState) => SessionS
 export function placeTexts(state: SessionState, texts: SegmentText[]): SessionState {
   const next = [...state.transcript_texts];
   while (next.length < state.segments.length) next.push("");
+  const segments = [...state.segments];
   for (const t of texts) {
-    const i = state.segments.findIndex((s) => s.start_ms === t.start_ms && s.end_ms === t.end_ms);
-    if (i >= 0) next[i] = t.text;
+    const i = segments.findIndex((s) => s.start_ms === t.start_ms && s.end_ms === t.end_ms);
+    if (i < 0) continue;
+    next[i] = t.text;
+    segments[i] = { ...segments[i], unsure: t.unsure || undefined };
   }
-  return { ...state, transcript_texts: next };
+  return { ...state, segments, transcript_texts: next };
 }
 
 /**

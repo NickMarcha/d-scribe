@@ -11,7 +11,7 @@ The engines are the ones for the system this runs on (Windows or Linux).
 
 Running means: start whisper-server the way the app does, transcribe whisper.cpp's jfk.wav
 sample with language "auto" and response_format "verbose_json", and check the fields the app
-reads (text, segments[].no_speech_prob / avg_logprob, language_probabilities.en).
+reads (text, segments[].no_speech_prob / avg_logprob / words[].probability, language_probabilities.en).
 Exits non-zero on any failure, after printing what it found.
 """
 import argparse
@@ -178,6 +178,8 @@ def run(engine_dir, model, wav):
             for field in ("text", "no_speech_prob", "avg_logprob"):
                 if field not in seg:
                     problems.append(f"segment has no '{field}'")
+            if not any(isinstance(w.get("probability"), (int, float)) for w in seg.get("words") or []):
+                problems.append("segment has no word probabilities")
         en = (resp.get("language_probabilities") or {}).get("en")
         print("English probability:", en)
         if not isinstance(en, (int, float)) or en < 0.5:
