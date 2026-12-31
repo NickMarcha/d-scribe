@@ -231,10 +231,11 @@ impl Track for FileTrack {
     fn audio(&mut self, samples: Option<&[i16]>) -> Result<(), String> {
         let rec = self.recorder.as_mut().ok_or("Audio arrived before the source was open")?;
         match samples {
-            Some(s) if self.silenced.is_some_and(|silenced| silenced()) => rec.write(&vec![0; s.len()]),
-            Some(s) => rec.write(s),
-            None => rec.pad_to_now(),
+            Some(s) if self.silenced.is_some_and(|silenced| silenced()) => rec.write(&vec![0; s.len()])?,
+            Some(s) => rec.write(s)?,
+            None => return rec.pad_to_now(),
         }
+        rec.catch_up()
     }
 }
 

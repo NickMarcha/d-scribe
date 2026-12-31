@@ -14,6 +14,11 @@ const SAMPLES_PER_MS: u64 = SAMPLE_RATE as u64 / 1000;
 /// transcription can read a recording while it is being written.
 const FLUSH_EVERY: u64 = SAMPLES_PER_MS * 100;
 
+/// A track this far behind the clock has lost audio; less is normal delay.
+const BEHIND_MS: u64 = 100;
+/// It has to stay behind this long first: audio that is only late still arrives.
+const BEHIND_FOR_MS: u64 = 2000;
+
 pub struct WavRecorder {
     writer: hound::WavWriter<std::io::BufWriter<std::fs::File>>,
     written: u64,
@@ -21,6 +26,10 @@ pub struct WavRecorder {
     /// Samples readable in the file: written and flushed with an updated header.
     flushed: Arc<AtomicU64>,
     last_flush: u64,
+    /// Behind the clock since this time (ms), and the fewest samples it was behind by since.
+    behind: Option<(u64, u64)>,
+    /// Samples lost so far, for the log.
+    lost: u64,
 }
 
 impl WavRecorder {
@@ -37,7 +46,7 @@ impl WavRecorder {
             },
         )
         .map_err(|e| e.to_string())?;
-        let mut rec = Self { writer, written: 0, started, flushed, last_flush: 0 };
+        let mut rec = Self { writer, written: 0, started, flushed, last_flush: 0, behind: None, lost: 0 };
         rec.pad_to_now()?;
         Ok(rec)
     }
@@ -76,7 +85,35 @@ impl WavRecorder {
         self.pad_to(self.started.elapsed().as_millis() as u64)
     }
 
+    /// Fills in lost audio with silence while audio keeps arriving, so what comes after it stays
+    /// at the right time.
+    pub fn catch_up(&mut self) -> Result<(), String> {
+        self.catch_up_to(self.started.elapsed().as_millis() as u64)
+    }
+
+    fn catch_up_to(&mut self, elapsed_ms: u64) -> Result<(), String> {
+        let short = (elapsed_ms * SAMPLES_PER_MS).saturating_sub(self.written);
+        if short <= BEHIND_MS * SAMPLES_PER_MS {
+            self.behind = None;
+            return Ok(());
+        }
+        let (since, least) = self.behind.map_or((elapsed_ms, short), |(since, least)| (since, least.min(short)));
+        if elapsed_ms - since < BEHIND_FOR_MS {
+            self.behind = Some((since, least));
+            return Ok(());
+        }
+        self.behind = None;
+        if self.lost == 0 {
+            log::warn!("[audio] A track lost {} ms of audio; filled in with silence", least / SAMPLES_PER_MS);
+        }
+        self.lost += least;
+        self.write(&vec![0; least as usize])
+    }
+
     pub fn finish(mut self) -> Result<(), String> {
+        if self.lost > 0 {
+            log::warn!("[audio] {} ms of audio was lost in this track", self.lost / SAMPLES_PER_MS);
+        }
         self.pad_to_now()?;
         let written = self.written;
         self.writer.finalize().map_err(|e| e.to_string())?;
@@ -135,6 +172,42 @@ mod tests {
         assert!(samples[16..160].iter().all(|&s| s == 0));
         // The sample at 10 ms is the audio that arrived at 10 ms: segment math is ms * 16.
         assert!(samples[10 * 16..].iter().all(|&s| s == 9));
+    }
+
+    #[test]
+    fn lost_audio_is_filled_in_while_audio_keeps_arriving() {
+        let (mut rec, _) = create(&temp_wav("lost.wav"));
+        // Half of the audio goes missing for a minute: 5 ms arrives every 10 ms.
+        for ms in (10..=60_000).step_by(10) {
+            rec.write(&[7; 5 * 16]).unwrap();
+            rec.catch_up_to(ms).unwrap();
+        }
+        let behind = 60_000 - rec.written / 16;
+        assert!(behind < 2500, "{behind} ms behind");
+        // Then nothing more is lost, and it gets back in step.
+        for ms in (60_010..=65_000).step_by(10) {
+            rec.write(&[7; 10 * 16]).unwrap();
+            rec.catch_up_to(ms).unwrap();
+        }
+        assert!(65_000 - rec.written / 16 <= BEHIND_MS);
+        assert!(rec.written <= 65_000 * 16, "never ahead");
+    }
+
+    #[test]
+    fn audio_that_is_only_late_adds_no_silence() {
+        let (mut rec, _) = create(&temp_wav("late-audio.wav"));
+        rec.write(&[7; 1000 * 16]).unwrap();
+        // Hardly anything for 1.5 s, then the rest at once.
+        for ms in (1000..2500).step_by(100) {
+            rec.catch_up_to(ms).unwrap();
+        }
+        rec.write(&[7; 1500 * 16]).unwrap();
+        rec.catch_up_to(2500).unwrap();
+        for ms in (2510..10_000).step_by(10) {
+            rec.write(&[7; 10 * 16]).unwrap();
+            rec.catch_up_to(ms).unwrap();
+        }
+        assert_eq!(rec.lost, 0);
     }
 
     #[test]
