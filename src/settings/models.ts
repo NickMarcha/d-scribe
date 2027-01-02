@@ -20,6 +20,9 @@ const MODEL_BYTES: Record<string, number> = {
   "nb-whisper-small": 487601984,
   "nb-whisper-medium": 1533763076,
   "nb-whisper-large": 3095033483,
+  "nb-whisper-small-verbatim": 487601984,
+  "nb-whisper-medium-verbatim": 1533763076,
+  "nb-whisper-large-verbatim": 3095033483,
 };
 
 export const WHISPER_MODELS = Object.keys(MODEL_BYTES);

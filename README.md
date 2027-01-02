@@ -55,7 +55,7 @@ d-scribe asks Discord for the `rpc` and `identify` scopes.
 2. **Audio.** Settings > **Audio**: pick the microphone you use in Discord and click **Test** while you talk. Leave **Other people in the call** on **Discord app**.
 3. **Models.** Settings > **Manage models**: download a model for your language, for example `medium.en` for English or `large-v3` for other languages. On an NVIDIA graphics card, also click **Download GPU engine** (700 MB, about 10 times faster). Under **Selected models**, choose which model each language uses.
 
-**Norwegian and English.** Download `nb-whisper-large` and `large-v3`, and set the Norwegian row to Regular `nb-whisper-large` and English turns `large-v3`. NB-Whisper is the best model for Norwegian but writes English speech as Norwegian; with English turns set, the English parts are kept in English.
+**Norwegian and English.** Download `nb-whisper-large-verbatim` and `large-v3`, and set the Norwegian row to Model `nb-whisper-large-verbatim` and English turns `large-v3`. It writes what people say word for word (`nb-whisper-large` shortens sentences and leaves words out), but writes English speech as Norwegian; with English turns set, the English parts are kept in English.
 
 ### 4. Record and read
 
