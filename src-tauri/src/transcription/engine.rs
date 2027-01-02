@@ -7,6 +7,9 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
+use super::model_download::without_timestamps;
+use super::wav_extract::split_wav;
+
 /// Pinned whisper.cpp build. Every archive has whisper-server and the ggml libraries in one
 /// folder. On a bump, the `engine` workflow builds the Vulkan engines for the new build and
 /// writes the SHA256 values into `asset`.
@@ -331,6 +334,34 @@ mod tests {
             { "text": " og stemningen.", "no_speech_prob": 0.1, "avg_logprob": -0.3 }
         ] });
         assert_eq!(speech_text(&body), "Kollet skildrer situasjonen og stemningen.");
+    }
+
+    #[test]
+    fn a_null_speech_probability_keeps_the_text_but_a_missing_one_is_an_error() {
+        let body = serde_json::json!({ "segments": [{ "text": " Hei på deg.", "no_speech_prob": null, "avg_logprob": -0.3 }] });
+        assert_eq!(inference(&body, "no").unwrap().text, "Hei på deg.");
+        let body = serde_json::json!({ "segments": [{ "text": " Hei på deg.", "avg_logprob": -0.3 }] });
+        assert!(inference(&body, "no").is_err());
+    }
+
+    /// Needs the engine and the model: set DSCRIBE_TEST_ENGINE (a folder with whisper-server),
+    /// DSCRIBE_TEST_MODEL and DSCRIBE_TEST_WAVS (a folder), then run with --ignored. Writes each
+    /// text next to its WAV.
+    #[tokio::test]
+    #[ignore]
+    async fn transcribes_a_folder_with_a_real_model() {
+        let var = |k: &str| PathBuf::from(std::env::var_os(k).unwrap_or_else(|| panic!("{k} isn't set")));
+        let engine = Engine { kind: EngineKind::Cuda, dir: var("DSCRIBE_TEST_ENGINE"), device: None };
+        let wavs = var("DSCRIBE_TEST_WAVS");
+        let server = WhisperServer::start(&engine, &var("DSCRIBE_TEST_MODEL"), &wavs.join("server.log")).await.unwrap();
+        for entry in std::fs::read_dir(&wavs).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|e| e == "wav") {
+                let text = server.transcribe(&path, "no").await.unwrap().text;
+                assert!(!text.is_empty(), "{}", path.display());
+                std::fs::write(path.with_extension("txt"), text).unwrap();
+            }
+        }
     }
 
     use super::*;
@@ -809,6 +840,8 @@ pub fn stop_servers() {
 /// A running whisper-server with one model loaded. Killed on drop.
 pub struct WhisperServer {
     child: Arc<Mutex<Child>>,
+    /// See `without_timestamps`.
+    timestamps: bool,
     base_url: String,
     client: reqwest::Client,
 }
@@ -839,6 +872,7 @@ impl WhisperServer {
         }
         let server = Self {
             child,
+            timestamps: !without_timestamps(model),
             base_url: format!("http://127.0.0.1:{}", port),
             client: reqwest::Client::new(),
         };
@@ -871,15 +905,33 @@ impl WhisperServer {
     }
 
     pub async fn transcribe(&self, wav: &Path, language: &str) -> Result<Inference, String> {
-        let bytes = tokio::fs::read(wav).await.map_err(|e| e.to_string())?;
-        let part = reqwest::multipart::Part::bytes(bytes)
+        if self.timestamps {
+            let bytes = tokio::fs::read(wav).await.map_err(|e| e.to_string())?;
+            return self.infer(bytes, language).await;
+        }
+        // Whisper hears 30 s at a time and uses its timestamps to choose where the next 30 s
+        // start. Without them it cuts in the middle of words, so cut long turns in pauses here.
+        let mut texts = Vec::new();
+        let mut english_prob = None;
+        for piece in split_wav(wav)? {
+            let r = self.infer(piece, language).await?;
+            english_prob.get_or_insert(r.english_prob);
+            texts.push(r.text);
+        }
+        texts.retain(|t| !t.is_empty());
+        Ok(Inference { text: texts.join(" "), english_prob: english_prob.unwrap_or(0.0) })
+    }
+
+    async fn infer(&self, wav: Vec<u8>, language: &str) -> Result<Inference, String> {
+        let part = reqwest::multipart::Part::bytes(wav)
             .file_name("segment.wav")
             .mime_str("audio/wav")
             .map_err(|e| e.to_string())?;
         let form = reqwest::multipart::Form::new()
             .part("file", part)
             .text("language", language.to_string())
-            .text("response_format", "verbose_json");
+            .text("response_format", "verbose_json")
+            .text("no_timestamps", (!self.timestamps).to_string());
         let resp = self
             .client
             .post(format!("{}/inference", self.base_url))
@@ -899,10 +951,12 @@ impl WhisperServer {
 /// The text and English probability of a `/inference` answer. The fields we read are checked,
 /// since an installed whisper.cpp can be a version that names them differently; reading them
 /// as zero would quietly keep junk segments or stop English turns from being found.
+/// A speech probability can be there but null: whisper.cpp sometimes works it out as infinity
+/// (often without timestamps), which JSON can't hold. The text is fine, so it is kept.
 fn inference(body: &serde_json::Value, language: &str) -> Result<Inference, String> {
     const UPDATE: &str = "Update whisper.cpp, or pick another engine in Settings > Models.";
     let segments = body["segments"].as_array().ok_or_else(|| format!("whisper-server sent no segments. {UPDATE}"))?;
-    if segments.iter().any(|s| !s["no_speech_prob"].is_number() || !s["avg_logprob"].is_number()) {
+    if segments.iter().any(|s| s.get("no_speech_prob").is_none() || !s["avg_logprob"].is_number()) {
         return Err(format!("whisper-server sent segments without speech probabilities. {UPDATE}"));
     }
     let english_prob = if language == "auto" {

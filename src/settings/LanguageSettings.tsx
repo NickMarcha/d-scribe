@@ -45,7 +45,8 @@ export function LanguageSettings() {
         Pick a model for each language. While recording, the same model is used unless you pick a smaller, faster one
         there. Only downloaded models and remote models with a host are listed. English turns is for groups that switch
         between a language and English: each turn is first checked with that model, and turns it hears as English keep
-        its text. Use large-v3 with NB-Whisper, since NB-Whisper writes English speech as Norwegian.
+        its text. Use large-v3 with NB-Whisper, since NB-Whisper writes English speech as Norwegian. For Norwegian,
+        nb-whisper-large-verbatim writes what people say word for word; nb-whisper-large shortens and leaves words out.
       </p>
       {ready.length === 0 && (
         <p className="field-hint" style={{ color: "var(--danger)" }}>
@@ -123,7 +124,8 @@ export function LanguageSettings() {
           type="button"
           onClick={() => {
             if (addPreset !== "no") return;
-            const nb = ready.find((r) => r.id.startsWith("nb-whisper-"));
+            const nbModels = ready.filter((r) => r.id.startsWith("nb-whisper-"));
+            const nb = nbModels.find((r) => r.id === "nb-whisper-large-verbatim") ?? nbModels[0];
             const english = ready.find((r) => r.id === "large-v3" || r.id === "large-v3-turbo");
             add({
               id: "no",
